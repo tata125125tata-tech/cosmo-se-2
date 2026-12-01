@@ -1,0 +1,124 @@
+name: Build and Release Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name (defaults to latest-debug)'
+        required: false
+        default: 'latest-debug'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Restore debug keystore
+        run: |
+          if [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Prepare APK release asset and SHA-256 checksum
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk release-artifacts/cosmo-game-store-debug.apk
+          (cd release-artifacts && sha256sum cosmo-game-store-debug.apk > cosmo-game-store-debug.apk.sha256)
+          ls -lh release-artifacts/
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmo-game-store-debug-apk
+          path: release-artifacts/*
+          retention-days: 30
+
+      - name: Publish Debug APK to GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          else
+            TAG="latest-debug"
+          fi
+
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/cosmo-game-store-debug.apk"
+          RELEASE_NOTES=$(printf 'Automated debug APK build from commit `%s`.\n\nDirect APK Download:\n%s' "${GITHUB_SHA::7}" "$DIRECT_URL")
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-artifacts/cosmo-game-store-debug.apk \
+              release-artifacts/cosmo-game-store-debug.apk.sha256 \
+              --clobber
+            gh release edit "$TAG" \
+              --title "COSMO GAME STORE ($TAG)" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          else
+            gh release create "$TAG" \
+              release-artifacts/cosmo-game-store-debug.apk \
+              release-artifacts/cosmo-game-store-debug.apk.sha256 \
+              --title "COSMO GAME STORE ($TAG)" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi
