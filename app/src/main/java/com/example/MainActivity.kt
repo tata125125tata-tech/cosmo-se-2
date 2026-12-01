@@ -1,0 +1,359 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.databinding.ActivityMainBinding
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var downloadHelper: DownloadManagerHelper
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        downloadHelper = DownloadManagerHelper.getInstance(this)
+        DownloadNotificationHelper.ensureChannels(this)
+
+        applyWindowInsets()
+        setupStoreWebView()
+        setupBottomNavigation()
+        setupBackNavigation()
+        observeDownloadsBadge()
+
+        if (savedInstanceState != null) {
+            binding.storeWebView.restoreState(savedInstanceState)
+        } else {
+            binding.storeWebView.loadUrl(CosmoWebViewHelper.STORE_URL)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        binding.storeWebView.onResume()
+        downloadHelper.refreshDownloads()
+        if (binding.bottomNavigation.selectedItemId != R.id.nav_store) {
+            binding.bottomNavigation.selectedItemId = R.id.nav_store
+        }
+        val prefs = getSharedPreferences(PREFS_CACHE_SYNC, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_CLEAR_WEBVIEW_CACHE, false)) {
+            binding.storeWebView.clearCache(true)
+            prefs.edit().putBoolean(KEY_CLEAR_WEBVIEW_CACHE, false).apply()
+        }
+    }
+
+    override fun onPause() {
+        binding.storeWebView.onPause()
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        binding.storeWebView.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        binding.storeWebView.destroy()
+        super.onDestroy()
+    }
+
+    private fun applyWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainRoot) { _, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val params = binding.topInsetSpacer.layoutParams
+            params.height = systemBars.top
+            binding.topInsetSpacer.layoutParams = params
+
+            binding.bottomNavigation.updatePadding(bottom = systemBars.bottom)
+            insets
+        }
+    }
+
+    private fun setupStoreWebView() {
+        binding.storeSwipeRefresh.setColorSchemeResources(R.color.cosmo_primary)
+        binding.storeSwipeRefresh.setOnRefreshListener {
+            binding.storeErrorLayout.visibility = View.GONE
+            binding.storeWebView.reload()
+        }
+        binding.storeSwipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            binding.storeWebView.scrollY > 0
+        }
+
+        binding.storeRetryButton.setOnClickListener {
+            binding.storeErrorLayout.visibility = View.GONE
+            if (binding.storeWebView.url.isNullOrBlank()) {
+                binding.storeWebView.loadUrl(CosmoWebViewHelper.STORE_URL)
+            } else {
+                binding.storeWebView.reload()
+            }
+        }
+
+        CosmoWebViewHelper.configureWebView(
+            webView = binding.storeWebView,
+            restrictToTrustedStoreDomain = true,
+            callbacks = object : CosmoWebViewHelper.Callbacks {
+                override fun onProgressChanged(progress: Int) {
+                    if (progress in 1..99) {
+                        binding.storeProgressBar.visibility = View.VISIBLE
+                        binding.storeProgressBar.setProgressCompat(progress, true)
+                    } else {
+                        binding.storeProgressBar.visibility = View.GONE
+                        binding.storeSwipeRefresh.isRefreshing = false
+                    }
+                }
+
+                override fun onPageTitleOrUrlChanged(title: String?, url: String?) = Unit
+
+                override fun onPageLoadStarted(url: String?) {
+                    binding.storeErrorLayout.visibility = View.GONE
+                }
+
+                override fun onPageLoadFinished(url: String?) {
+                    binding.storeSwipeRefresh.isRefreshing = false
+                    binding.storeProgressBar.visibility = View.GONE
+                }
+
+                override fun onNetworkError(errorMessage: String?) {
+                    binding.storeSwipeRefresh.isRefreshing = false
+                    binding.storeProgressBar.visibility = View.GONE
+                    binding.storeErrorMessage.text = if (!errorMessage.isNullOrBlank()) {
+                        "${getString(R.string.error_network_message)}\n($errorMessage)"
+                    } else {
+                        getString(R.string.error_network_message)
+                    }
+                    binding.storeErrorLayout.visibility = View.VISIBLE
+                }
+
+                override fun onExternalNavigationRequested(url: String) {
+                    showExternalNavigationDialog(url)
+                }
+
+                override fun onAdvertisementRequested(url: String) {
+                    openFloatingAdBrowser(url)
+                }
+
+                override fun onBlockedInsecureUrl(url: String) {
+                    Snackbar.make(
+                        binding.mainRoot,
+                        R.string.blocked_insecure_url,
+                        Snackbar.LENGTH_SHORT
+                    ).setAnchorView(binding.bottomNavigation).show()
+                }
+
+                override fun onDownloadRequested(payload: CosmoWebViewHelper.DownloadRequestPayload) {
+                    handleWebViewDownload(payload)
+                }
+            }
+        )
+    }
+
+    private fun openFloatingAdBrowser(url: String) {
+        if (supportFragmentManager.findFragmentByTag(AdBrowserDialog.TAG) != null) return
+        AdBrowserDialog.newInstance(url).show(supportFragmentManager, AdBrowserDialog.TAG)
+    }
+
+    private fun handleWebViewDownload(payload: CosmoWebViewHelper.DownloadRequestPayload) {
+        requestNotificationPermissionIfNeeded()
+        Snackbar.make(
+            binding.mainRoot,
+            R.string.download_checking_link,
+            Snackbar.LENGTH_SHORT
+        ).setAnchorView(binding.bottomNavigation).show()
+
+        lifecycleScope.launch {
+            val result = downloadHelper.inspectAndEnqueueDownload(
+                url = payload.url,
+                userAgent = payload.userAgent,
+                contentDisposition = payload.contentDisposition,
+                mimeType = payload.mimeType,
+                cookies = payload.cookies,
+                gameName = payload.gameName,
+                gameIconUrl = payload.gameIconUrl
+            )
+            when (result) {
+                is DownloadManagerHelper.EnqueueResult.Started -> {
+                    Snackbar.make(
+                        binding.mainRoot,
+                        getString(R.string.download_started_toast, result.item.displayGameName),
+                        Snackbar.LENGTH_LONG
+                    ).setAnchorView(binding.bottomNavigation)
+                        .setAction(R.string.download_open_manager) {
+                            openDownloadsActivity()
+                        }.show()
+                }
+                is DownloadManagerHelper.EnqueueResult.HostingPage -> {
+                    showHostingPageDialog(result.url)
+                }
+                is DownloadManagerHelper.EnqueueResult.Unsupported -> {
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(R.string.unsupported_download_title)
+                        .setMessage(getString(R.string.unsupported_download_message, result.reason))
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun showHostingPageDialog(url: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.hosting_page_title)
+            .setMessage(getString(R.string.hosting_page_message, url))
+            .setPositiveButton(R.string.action_open_in_browser) { _, _ ->
+                openBrowserActivity(url)
+            }
+            .setNeutralButton(R.string.action_open_external) { _, _ ->
+                openInExternalBrowser(url)
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    private fun showExternalNavigationDialog(url: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.external_link_title)
+            .setMessage(getString(R.string.external_link_message, url))
+            .setPositiveButton(R.string.action_open_in_browser) { _, _ ->
+                openBrowserActivity(url)
+            }
+            .setNeutralButton(R.string.action_open_external) { _, _ ->
+                openInExternalBrowser(url)
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    private fun openInExternalBrowser(url: String) {
+        if (!CosmoWebViewHelper.isSafeHttpsUrl(url)) return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    private fun setupBottomNavigation() {
+        binding.bottomNavigation.selectedItemId = R.id.nav_store
+        binding.bottomNavigation.setOnItemSelectedListener { item ->
+            when (item.itemId) {
+                R.id.nav_store -> true
+                R.id.nav_downloads -> {
+                    openDownloadsActivity()
+                    false
+                }
+                R.id.nav_browser -> {
+                    openBrowserActivity(binding.storeWebView.url ?: CosmoWebViewHelper.STORE_URL)
+                    false
+                }
+                R.id.nav_settings -> {
+                    openSettingsActivity()
+                    false
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun openDownloadsActivity() {
+        val intent = Intent(this, DownloadActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        startActivity(intent)
+    }
+
+    private fun openBrowserActivity(url: String) {
+        val intent = Intent(this, WebViewActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            putExtra(WebViewActivity.EXTRA_URL, url)
+        }
+        startActivity(intent)
+    }
+
+    private fun openSettingsActivity() {
+        val intent = Intent(this, SettingsActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        startActivity(intent)
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (binding.storeWebView.canGoBack()) {
+                        binding.storeWebView.goBack()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        )
+    }
+
+    private fun observeDownloadsBadge() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                downloadHelper.downloads.collect { list ->
+                    val activeCount = list.count {
+                        it.status == DownloadStatus.PENDING ||
+                            it.status == DownloadStatus.RUNNING ||
+                            it.status == DownloadStatus.PAUSED
+                    }
+                    val badge = binding.bottomNavigation.getOrCreateBadge(R.id.nav_downloads)
+                    if (activeCount > 0) {
+                        badge.isVisible = true
+                        badge.number = activeCount
+                    } else {
+                        badge.isVisible = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    companion object {
+        const val PREFS_CACHE_SYNC = "cosmo_webview_sync"
+        const val KEY_CLEAR_WEBVIEW_CACHE = "clear_webview_cache"
+    }
+}

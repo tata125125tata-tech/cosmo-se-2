@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path
+        name="cosmo_downloads"
+        path="Download/" />
+    <external-files-path
+        name="cosmo_all_downloads"
+        path="." />
+    <cache-path
+        name="cosmo_cache"
+        path="." />
+</paths>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cosmo_primary">#8AB4F8</color>
+    <color name="cosmo_primary_dark">#669DF6</color>
+    <color name="cosmo_primary_container">#1E3A5F</color>
+    <color name="cosmo_on_primary_container">#D2E3FC</color>
+    <color name="cosmo_surface">#121316</color>
+    <color name="cosmo_surface_variant">#1B1C20</color>
+    <color name="cosmo_surface_container">#25272C</color>
+    <color name="cosmo_outline">#3C4043</color>
+    <color name="cosmo_text_primary">#E8EAED</color>
+    <color name="cosmo_text_secondary">#9AA0A6</color>
+    <color name="cosmo_white">#FFFFFF</color>
+    <color name="cosmo_error">#F2B8B5</color>
+    <color name="cosmo_error_container">#601410</color>
+    <color name="cosmo_warning">#F5C16C</color>
+    <color name="cosmo_warning_container">#4B2E00</color>
+    <color name="cosmo_success">#81C995</color>
+    <color name="cosmo_success_container">#143D23</color>
+</resources>

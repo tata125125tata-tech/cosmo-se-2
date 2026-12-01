@@ -1,0 +1,6 @@
+{
+  "name": "COSMO GAME STORE",
+  "description": "Native Android WebView and Download Manager client for Cosmo Game Store.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

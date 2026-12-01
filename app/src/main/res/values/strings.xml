@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">COSMO GAME STORE</string>
+    <string name="store_url">https://cosmo-game.pages.dev/</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_store">Store</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_https_secure">Secure HTTPS connection</string>
+    <string name="cd_nav_back">Navigate back</string>
+    <string name="cd_nav_forward">Navigate forward</string>
+    <string name="cd_reload_page">Reload page</string>
+    <string name="cd_open_external">Open in external browser</string>
+    <string name="cd_game_icon">Game icon</string>
+    <string name="cd_network_error">Network connection error</string>
+    <string name="cd_empty_downloads">No downloads yet</string>
+    <string name="cd_official_logo">COSMO GAME STORE logo</string>
+
+    <!-- WebView & Browser -->
+    <string name="browser_title">Browser</string>
+    <string name="error_network_title">Unable to load page</string>
+    <string name="error_network_message">Check your internet connection and verify that https://cosmo-game.pages.dev/ is reachable.</string>
+    <string name="action_retry">Retry</string>
+    <string name="external_link_title">External Link</string>
+    <string name="external_link_message">Open external site:\n\n%1$s</string>
+    <string name="action_open_in_browser">Open in Browser</string>
+    <string name="action_open_external">External Browser</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="blocked_insecure_url">Blocked non-HTTPS or unsupported link for security.</string>
+
+    <!-- Floating Ad Browser -->
+    <string name="ad_browser_title">Sponsored Link</string>
+    <string name="ad_close_countdown">Close (%1$ds)</string>
+    <string name="ad_close_ready">Close</string>
+
+    <!-- Downloads -->
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_summary_format">%1$d active • %2$d completed • %3$s</string>
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_completed">Completed</string>
+    <string name="filter_failed">Failed</string>
+    <string name="action_clear_completed">Clear Done</string>
+    <string name="empty_downloads_title">No downloads yet</string>
+    <string name="empty_downloads_subtitle">Tap any APK, XAPK, or OBB download link in the Store to download natively.</string>
+    <string name="action_browse_store">Open Store</string>
+
+    <string name="status_pending">Queued</string>
+    <string name="status_running">Downloading</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_installing">Installing…</string>
+    <string name="status_ready_install">Ready to Install</string>
+    <string name="status_completed_file">Completed</string>
+    <string name="status_missing_file">File Missing</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="size_unknown">Calculating size…</string>
+    <string name="size_progress_format">%1$s / %2$s</string>
+    <string name="size_downloaded_only">%1$s downloaded</string>
+    <string name="percent_format">%1$d%%</string>
+
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_install">Install</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_remove">Remove</string>
+
+    <!-- Download Intercept & Hosting Page Handling -->
+    <string name="download_started_toast">Downloading %1$s</string>
+    <string name="download_open_manager">Downloads</string>
+    <string name="download_checking_link">Inspecting download link…</string>
+    <string name="download_wifi_blocked">Waiting for Wi-Fi (Wi-Fi only mode is enabled in Settings).</string>
+    <string name="download_no_network">No internet connection available.</string>
+    <string name="hosting_page_title">Download Page Detected</string>
+    <string name="hosting_page_message">This link points to a web page rather than a direct APK/XAPK file:\n\n%1$s\n\nOpen it in the Browser tab to locate the direct download link.</string>
+    <string name="unsupported_download_title">Unsupported Download Link</string>
+    <string name="unsupported_download_message">Unable to start download: %1$s</string>
+    <string name="delete_download_title">Delete Download</string>
+    <string name="delete_download_message">Remove %1$s from download history and delete the local file if present?</string>
+
+    <!-- APK / XAPK / OBB Installation -->
+    <string name="install_permission_title">Allow App Installs</string>
+    <string name="install_permission_message">Android requires "Install unknown apps" permission for COSMO GAME STORE to launch the system installer. Tap Continue to open settings.</string>
+    <string name="action_continue">Continue</string>
+    <string name="install_invalid_apk">Cannot install: file is missing, corrupted, or not a valid Android package.</string>
+    <string name="install_launch_error">Unable to launch system installer: %1$s</string>
+    <string name="install_xapk_preparing">Extracting and validating XAPK package…</string>
+    <string name="install_xapk_success">Package installer completed.</string>
+    <string name="install_xapk_obb_restricted">This XAPK contains OBB expansion data for %1$s.\n\nAndroid %2$s restricts direct access to Android/obb/. Grant folder access via Android storage picker or extract OBB manually if your device blocks Android/obb access.</string>
+    <string name="action_select_obb_folder">Select OBB Folder</string>
+    <string name="action_install_apk_only">Install APK Only</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Download Progress</string>
+    <string name="notif_channel_desc">Real-time download progress and completion notifications</string>
+    <string name="notif_downloading_title">%1$s</string>
+    <string name="notif_downloading_text">%1$d%% • %2$s</string>
+    <string name="notif_paused_text">Paused at %1$d%% • %2$s</string>
+    <string name="notif_completed_title">Download complete</string>
+    <string name="notif_completed_text">%1$s is ready to install.</string>
+    <string name="notif_failed_title">Download failed</string>
+    <string name="notif_failed_text">%1$s did not finish. Tap to retry.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="theme_follow_system">Follow System</string>
+    <string name="theme_light">Light Mode</string>
+    <string name="theme_dark">Dark Mode</string>
+
+    <string name="settings_section_downloads">Download Settings</string>
+    <string name="settings_download_location_title">Download Location</string>
+    <string name="settings_wifi_only_title">Wi-Fi Only Downloads</string>
+    <string name="settings_wifi_only_desc">Pause or hold downloads when only mobile data is available</string>
+    <string name="settings_mobile_data_title">Allow Mobile Data Downloads</string>
+    <string name="settings_mobile_data_desc">Permit package downloads over cellular connections</string>
+    <string name="settings_resumable_engine_title">Resumable HTTP Engine</string>
+    <string name="settings_resumable_engine_desc">Enable pause and byte-range resume for supported servers; uses Android DownloadManager when disabled</string>
+    <string name="settings_notifications_title">Notification Settings</string>
+    <string name="settings_notifications_granted">Allowed — Progress and completion alerts enabled</string>
+    <string name="settings_notifications_missing">Disabled — Tap to enable download notifications</string>
+    <string name="settings_open_downloads_title">Manage Downloads</string>
+    <string name="settings_open_downloads_desc">View offline history, active transfers, and downloaded packages</string>
+    <string name="settings_clear_cache_title">Clear WebView Cache</string>
+    <string name="settings_clear_cache_desc">Clear cached web files while keeping login cookies and download records</string>
+    <string name="settings_cache_cleared">WebView cache cleared.</string>
+
+    <string name="settings_section_installation">Installation Settings</string>
+    <string name="settings_install_perm_title">Unknown App Installation</string>
+    <string name="settings_install_perm_granted">Allowed — Ready to launch system APK/XAPK installer</string>
+    <string name="settings_install_perm_missing">Not allowed — Tap to open Android installation settings</string>
+    <string name="settings_xapk_support_title">XAPK &amp; Split APK Support</string>
+    <string name="settings_xapk_support_desc">Supported via Android PackageInstaller multi-APK sessions with ZIP path-traversal verification</string>
+    <string name="settings_obb_support_title">OBB Storage Access</string>
+    <string name="settings_open_install_settings_title">Open Android Installation Settings</string>
+
+    <string name="settings_section_device">Device Information</string>
+    <string name="settings_device_android">Android Version</string>
+    <string name="settings_device_model">Device Model</string>
+    <string name="settings_device_abi">CPU Architectures</string>
+    <string name="settings_device_storage">Available Storage</string>
+    <string name="settings_app_version">Application Version</string>
+
+    <string name="settings_section_application">Application</string>
+    <string name="settings_about_title">About</string>
+    <string name="settings_about_body">COSMO GAME STORE loads the official Cosmo Game Store web interface inside Android WebView and provides native background downloading, Room offline history, and FileProvider/PackageInstaller APK &amp; XAPK installation.</string>
+    <string name="settings_licenses_title">Open Source Licenses</string>
+    <string name="settings_licenses_body">Built with AndroidX (AppCompat, Material Components, ConstraintLayout, RecyclerView, SwipeRefreshLayout, WebKit, Room, WorkManager, Core SplashScreen), Kotlin Coroutines, and Coil (Apache License 2.0).</string>
+    <string name="settings_privacy_title">Privacy Policy</string>
+    <string name="settings_privacy_body">COSMO GAME STORE stores download metadata and preferences locally on your device using Room Database and SharedPreferences. Web pages and downloads are fetched directly over HTTPS from the store and its download hosts without third-party analytics SDKs.</string>
+</resources>
