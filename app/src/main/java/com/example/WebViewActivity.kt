@@ -1,12 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -22,6 +27,10 @@ class WebViewActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityWebviewBinding
     private lateinit var downloadHelper: DownloadManagerHelper
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +106,7 @@ class WebViewActivity : AppCompatActivity() {
                 binding.browserWebView.goBack()
             } else {
                 navigateToStore()
+                finish()
             }
         }
         binding.browserForwardButton.setOnClickListener {
@@ -179,6 +189,12 @@ class WebViewActivity : AppCompatActivity() {
 
                 override fun onExternalNavigationRequested(url: String) = Unit
 
+                override fun onDownloadHostingPageRequested(url: String) {
+                    if (CosmoWebViewHelper.isSafeHttpsUrl(url) && url != binding.browserWebView.url) {
+                        binding.browserWebView.loadUrl(url)
+                    }
+                }
+
                 override fun onAdvertisementRequested(url: String) {
                     if (supportFragmentManager.findFragmentByTag(AdBrowserDialog.TAG) == null) {
                         AdBrowserDialog.newInstance(url).show(supportFragmentManager, AdBrowserDialog.TAG)
@@ -201,6 +217,7 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun handleBrowserDownload(payload: CosmoWebViewHelper.DownloadRequestPayload) {
+        requestNotificationPermissionIfNeeded()
         Snackbar.make(
             binding.webviewRoot,
             R.string.download_checking_link,
@@ -247,7 +264,7 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun updateNavButtonsState() {
-        binding.browserBackButton.alpha = if (binding.browserWebView.canGoBack()) 1.0f else 0.45f
+        binding.browserBackButton.alpha = 1.0f
         binding.browserForwardButton.alpha = if (binding.browserWebView.canGoForward()) 1.0f else 0.45f
         binding.browserForwardButton.isEnabled = binding.browserWebView.canGoForward()
     }
@@ -340,7 +357,20 @@ class WebViewActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     companion object {
         const val EXTRA_URL = "extra_url"
+        const val EXTRA_IS_DOWNLOAD_HOSTING_FLOW = "extra_is_download_hosting_flow"
     }
 }

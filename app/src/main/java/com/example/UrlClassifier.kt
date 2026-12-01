@@ -9,9 +9,17 @@ object UrlClassifier {
     const val STORE_URL = "https://cosmo-game.pages.dev/"
     const val TRUSTED_STORE_HOST = "cosmo-game.pages.dev"
 
+    /**
+     * Strict link classification priority:
+     * 1. DIRECT_DOWNLOAD (Direct APK / XAPK / OBB download)
+     * 2. DOWNLOAD_HOSTING_PAGE (Designated game download hosting page)
+     * 3. ADVERTISEMENT (Designated advertisement URL)
+     * 4. NORMAL_NAVIGATION (Default safe navigation fallback)
+     */
     enum class Category {
         BLOCKED_INSECURE,
-        DOWNLOAD,
+        DIRECT_DOWNLOAD,
+        DOWNLOAD_HOSTING_PAGE,
         ADVERTISEMENT,
         NORMAL_NAVIGATION
     }
@@ -19,14 +27,33 @@ object UrlClassifier {
     data class AnchorDownloadHint(
         val hasDownloadAttribute: Boolean = false,
         val anchorText: String? = null,
+        val cssHint: String? = null,
         val rel: String? = null
-    )
+    ) {
+        fun hasDownloadContext(): Boolean {
+            if (hasDownloadAttribute) return true
+            val text = anchorText?.lowercase(Locale.US).orEmpty()
+            val css = cssHint?.lowercase(Locale.US).orEmpty()
+            val textIndicatesDownload = text.contains("download") ||
+                text.contains(".apk") ||
+                text.contains(".xapk") ||
+                text.contains(".obb") ||
+                text.contains("get apk") ||
+                text.contains("get xapk") ||
+                text.contains("mirror")
+            val cssIndicatesDownload = css.contains("download") ||
+                css.contains("btn-dl") ||
+                css.contains("dl-btn") ||
+                css.contains("apk-btn")
+            return textIndicatesDownload || cssIndicatesDownload
+        }
+    }
 
     data class ClassificationResult(
         val category: Category,
         val packageFormat: DownloadFormat? = null,
         val suggestedFileName: String? = null,
-        val isPotentialDownloadOrCdn: Boolean = false,
+        val shouldProbeHeaders: Boolean = false,
         val reason: String
     )
 
@@ -54,6 +81,32 @@ object UrlClassifier {
         "outbrain.com"
     )
 
+    private val KNOWN_HOSTING_DOMAINS = listOf(
+        "mediafire.com",
+        "mega.nz",
+        "mega.co.nz",
+        "pixeldrain.com",
+        "drive.google.com",
+        "docs.google.com",
+        "krakenfiles.com",
+        "buzzheavier.com",
+        "modsfire.com",
+        "sharemods.com",
+        "uploadhaven.com",
+        "gofile.io",
+        "send.cm",
+        "workupload.com",
+        "1fichier.com",
+        "rapidgator.net",
+        "dropbox.com",
+        "terabox.com",
+        "1024terabox.com",
+        "sourceforge.net",
+        "apkpure.com",
+        "apkpure.net",
+        "apkmirror.com"
+    )
+
     private val KNOWN_CDN_HOST_MARKERS = listOf(
         ".r2.dev",
         ".r2.cloudflarestorage.com",
@@ -66,7 +119,6 @@ object UrlClassifier {
         "dl.dropboxusercontent.com",
         "drive.usercontent.google.com",
         "cdn.discordapp.com",
-        "pixeldrain.com",
         "archive.org"
     )
 
@@ -119,10 +171,24 @@ object UrlClassifier {
         val dispositionFileName = extractFileNameFromContentDisposition(contentDisposition)
         val queryParams = parseQueryParams(uri.rawQuery)
         val queryFileName = extractPackageFileNameFromQuery(queryParams)
+        val pathFileName = fileNameFromPath(path)
 
-        // Priority 1: Explicit HTML page responses must NOT be blindly downloaded as APK
+        val isTrustedStore = isTrustedStoreHost(host)
+        val hasDownloadContext = anchorHint?.hasDownloadContext() == true
+        val isKnownHosting = isKnownHostingDomain(host, path)
+        val isDownloadRoute = isKnownDownloadRoute(path)
+        val isCdnHost = isCdnHost(host)
+
+        // Explicit HTML response: never blindly download as APK!
         if (isHtmlMime(normalizedMime)) {
-            if (isExplicitAdSignal(host, path, uri.query, anchorHint)) {
+            if (isKnownHosting || (!isTrustedStore && hasDownloadContext) || (isDownloadRoute && !isTrustedStore)) {
+                return ClassificationResult(
+                    category = Category.DOWNLOAD_HOSTING_PAGE,
+                    suggestedFileName = dispositionFileName ?: queryFileName ?: pathFileName,
+                    reason = "HTML response from designated download hosting page"
+                )
+            }
+            if (!hasDownloadContext && isExplicitAdSignal(host, path, uri.query, anchorHint)) {
                 return ClassificationResult(
                     category = Category.ADVERTISEMENT,
                     reason = "HTML response from designated advertisement destination"
@@ -134,118 +200,120 @@ object UrlClassifier {
             )
         }
 
-        // Priority 2: DOWNLOAD > ADVERTISEMENT > NORMAL NAVIGATION
-        // 2a. Package MIME types (APK / XAPK / OBB)
+        // Priority 1: DIRECT_DOWNLOAD (APK / XAPK / OBB)
         if (isPackageMime(normalizedMime)) {
-            val fileName = dispositionFileName ?: queryFileName ?: fileNameFromPath(path)
-            val format = detectFormat(fileName, normalizedMime)
+            val fileName = dispositionFileName ?: queryFileName ?: pathFileName
             return ClassificationResult(
-                category = Category.DOWNLOAD,
-                packageFormat = format,
+                category = Category.DIRECT_DOWNLOAD,
+                packageFormat = detectFormat(fileName, normalizedMime),
                 suggestedFileName = fileName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Package MIME type ($normalizedMime)"
             )
         }
 
-        // 2b. Content-Disposition header with package filename or attachment
         val hasAttachmentDisposition = contentDisposition
             ?.lowercase(Locale.US)
             ?.contains("attachment") == true
         if (dispositionFileName != null && hasPackageExtension(dispositionFileName)) {
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = DownloadFormat.detect(dispositionFileName, normalizedMime),
                 suggestedFileName = dispositionFileName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Package filename in Content-Disposition ($dispositionFileName)"
             )
         }
         if (hasAttachmentDisposition && (dispositionFileName == null || !isWebPageExtension(dispositionFileName))) {
-            val resolvedName = dispositionFileName ?: queryFileName ?: fileNameFromPath(path)
+            val resolvedName = dispositionFileName ?: queryFileName ?: pathFileName
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = detectFormat(resolvedName, normalizedMime),
                 suggestedFileName = resolvedName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Attachment Content-Disposition"
             )
         }
 
-        // 2c. Direct package file extension in URL path
-        val pathFileName = fileNameFromPath(path)
         if (pathFileName != null && hasPackageExtension(pathFileName)) {
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = DownloadFormat.detect(pathFileName, normalizedMime),
                 suggestedFileName = pathFileName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Direct package extension in URL path"
             )
         }
 
-        // 2d. Signed CDN query parameter specifying package filename or attachment disposition
         if (queryFileName != null && hasPackageExtension(queryFileName)) {
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = DownloadFormat.detect(queryFileName, normalizedMime),
                 suggestedFileName = queryFileName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Package filename in query parameter ($queryFileName)"
             )
         }
+
         val responseDisposition = queryParams["response-content-disposition"]?.lowercase(Locale.US).orEmpty()
         if (responseDisposition.contains("attachment")) {
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = detectFormat(queryFileName ?: pathFileName, normalizedMime),
                 suggestedFileName = queryFileName ?: pathFileName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Signed CDN response-content-disposition attachment"
             )
         }
 
-        // 2e. Binary download MIME type (when not HTML)
         if (isBinaryDownloadMime(normalizedMime)) {
             val resolvedName = dispositionFileName ?: queryFileName ?: pathFileName
             return ClassificationResult(
-                category = Category.DOWNLOAD,
+                category = Category.DIRECT_DOWNLOAD,
                 packageFormat = detectFormat(resolvedName, normalizedMime),
                 suggestedFileName = resolvedName,
-                isPotentialDownloadOrCdn = true,
+                shouldProbeHeaders = false,
                 reason = "Binary MIME type ($normalizedMime)"
             )
         }
 
-        // Check whether this looks like a potential download / external CDN / redirect endpoint
-        val potentialCdnOrDownload = isPotentialDownloadOrCdn(host, path, queryParams, anchorHint)
+        // Priority 2: DOWNLOAD_HOSTING_PAGE (Designated game download hosting page)
+        // Normal store catalog/detail routes like https://cosmo-game.pages.dev/app?id=132 stay NORMAL_NAVIGATION
+        val hasSignedParam = SIGNED_QUERY_KEYS.any { queryParams.containsKey(it) } && !isWebPageExtension(path)
+        val isExternalDownloadFlow = !isTrustedStore &&
+            !isExplicitAdHost(host) &&
+            (isKnownHosting || hasDownloadContext || isDownloadRoute || isCdnHost || hasSignedParam)
 
-        // Priority 3: ADVERTISEMENT (only when NOT a download or download button)
-        if (!potentialCdnOrDownload && isExplicitAdSignal(host, path, uri.query, anchorHint)) {
+        val isStoreDownloadRedirect = isTrustedStore && isDownloadRoute
+
+        if (isExternalDownloadFlow || isStoreDownloadRedirect) {
+            return ClassificationResult(
+                category = Category.DOWNLOAD_HOSTING_PAGE,
+                suggestedFileName = dispositionFileName ?: queryFileName ?: pathFileName,
+                shouldProbeHeaders = !isKnownHosting || isCdnHost || hasSignedParam || isStoreDownloadRedirect,
+                reason = when {
+                    isKnownHosting -> "Designated download hosting domain ($host)"
+                    hasDownloadContext -> "Download button navigation context"
+                    isCdnHost || hasSignedParam -> "External CDN / signed download endpoint"
+                    else -> "Designated download route"
+                }
+            )
+        }
+
+        // Priority 3: ADVERTISEMENT (Only when NOT a direct download or download hosting page)
+        if (!hasDownloadContext && isExplicitAdSignal(host, path, uri.query, anchorHint)) {
             return ClassificationResult(
                 category = Category.ADVERTISEMENT,
                 reason = "Designated advertisement URL"
             )
         }
 
-        // Even if it has an ad-like host or query, a button explicitly marked download / CDN release is NOT an ad
-        if (isExplicitAdHost(host) && anchorHint?.hasDownloadAttribute != true) {
-            return ClassificationResult(
-                category = Category.ADVERTISEMENT,
-                reason = "Known advertisement network host"
-            )
-        }
-
-        // Priority 4: NORMAL NAVIGATION (carrying CDN/probe hint when headers should be inspected)
+        // Priority 4: NORMAL_NAVIGATION
         return ClassificationResult(
             category = Category.NORMAL_NAVIGATION,
             suggestedFileName = dispositionFileName ?: queryFileName ?: pathFileName,
-            isPotentialDownloadOrCdn = potentialCdnOrDownload,
-            reason = if (potentialCdnOrDownload) {
-                "Potential CDN or redirect download URL; inspect headers before routing"
-            } else {
-                "Standard HTTPS navigation"
-            }
+            shouldProbeHeaders = false,
+            reason = "Standard HTTPS navigation"
         )
     }
 
@@ -346,44 +414,22 @@ object UrlClassifier {
         return null
     }
 
-    private fun isPotentialDownloadOrCdn(
-        host: String,
-        path: String,
-        queryParams: Map<String, String>,
-        anchorHint: AnchorDownloadHint?
-    ): Boolean {
-        if (isExplicitAdHost(host)) return false
-        if (anchorHint?.hasDownloadAttribute == true) return true
+    private fun isKnownHostingDomain(host: String, path: String): Boolean {
+        if (KNOWN_HOSTING_DOMAINS.any { host == it || host.endsWith(".$it") }) {
+            return true
+        }
+        return host == "github.com" && (path.contains("/releases") || path.contains("/archive/"))
+    }
 
-        val anchorText = anchorHint?.anchorText?.lowercase(Locale.US).orEmpty()
-        val hasDownloadButtonText = anchorText.contains("download") ||
-            anchorText.contains(".apk") ||
-            anchorText.contains(".xapk") ||
-            anchorText.contains(".obb") ||
-            anchorText.contains("apk") ||
-            anchorText.contains("xapk") ||
-            anchorText.contains("obb")
-
-        if (hasDownloadButtonText) return true
-
-        if (KNOWN_CDN_HOST_MARKERS.any { host.contains(it) } ||
+    private fun isCdnHost(host: String): Boolean {
+        return KNOWN_CDN_HOST_MARKERS.any { host.contains(it) } ||
             host.startsWith("cdn.") ||
             host.startsWith("dl.") ||
             host.startsWith("download.") ||
             host.startsWith("files.")
-        ) {
-            return true
-        }
+    }
 
-        if (host == "github.com" && path.contains("/releases/download/")) {
-            return true
-        }
-
-        val hasSignedParam = SIGNED_QUERY_KEYS.any { queryParams.containsKey(it) }
-        if (hasSignedParam && !isWebPageExtension(path)) {
-            return true
-        }
-
+    private fun isKnownDownloadRoute(path: String): Boolean {
         return path.contains("/releases/download/") ||
             path.contains("/download/") ||
             path.endsWith("/download") ||

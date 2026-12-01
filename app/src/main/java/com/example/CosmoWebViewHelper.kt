@@ -47,6 +47,7 @@ object CosmoWebViewHelper {
         fun onPageLoadFinished(url: String?)
         fun onNetworkError(errorMessage: String?)
         fun onExternalNavigationRequested(url: String)
+        fun onDownloadHostingPageRequested(url: String)
         fun onAdvertisementRequested(url: String)
         fun onBlockedInsecureUrl(url: String)
         fun onDownloadRequested(payload: DownloadRequestPayload)
@@ -152,45 +153,66 @@ object CosmoWebViewHelper {
                     return true
                 }
 
-                // Priority 1: DOWNLOAD > ADVERTISEMENT > NORMAL NAVIGATION
-                if (classification.category == UrlClassifier.Category.DOWNLOAD) {
+                // Priority 1: Direct APK / XAPK / OBB download
+                if (classification.category == UrlClassifier.Category.DIRECT_DOWNLOAD) {
                     val ua = view?.settings?.userAgentString.orEmpty()
                     val cookies = CookieManager.getInstance().getCookie(targetUrl)
-                    val guessedMime = guessMimeForFormat(classification.packageFormat)
                     extractMetadataAndDispatchDownload(
                         webView = view,
                         url = targetUrl,
                         userAgent = ua,
                         contentDisposition = null,
-                        mimeType = guessedMime,
+                        mimeType = guessMimeForFormat(classification.packageFormat),
                         cookies = cookies,
                         callbacks = callbacks
                     )
                     return true
                 }
 
-                // Priority 2: Designated advertisement link
-                if (request.isForMainFrame &&
-                    classification.category == UrlClassifier.Category.ADVERTISEMENT
-                ) {
+                if (!request.isForMainFrame) {
+                    return false
+                }
+
+                val isTrusted = isTrustedStoreHost(targetUri.host)
+
+                // Priority 2: Designated game download hosting page
+                if (classification.category == UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE) {
+                    if (!restrictToTrustedStoreDomain && !classification.shouldProbeHeaders) {
+                        // Already inside the full-page browser: continue navigating normally
+                        return false
+                    }
                     inspectAnchorAndRoute(
                         webView = view,
                         targetUrl = targetUrl,
                         initialClassification = classification,
                         restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        isPopupWindow = false,
                         callbacks = callbacks
                     )
                     return true
                 }
 
-                // Priority 3: External links or potential CDN downloads from Store WebView
-                val isTrusted = isTrustedStoreHost(targetUri.host)
-                if (request.isForMainFrame && restrictToTrustedStoreDomain && !isTrusted) {
+                // Priority 3: Designated advertisement URL
+                if (classification.category == UrlClassifier.Category.ADVERTISEMENT) {
+                    inspectAnchorAndRoute(
+                        webView = view,
+                        targetUrl = targetUrl,
+                        initialClassification = classification,
+                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        isPopupWindow = false,
+                        callbacks = callbacks
+                    )
+                    return true
+                }
+
+                // Priority 4: Normal navigation
+                if (restrictToTrustedStoreDomain && !isTrusted) {
                     inspectAnchorAndRoute(
                         webView = view,
                         targetUrl = targetUrl,
                         initialClassification = classification,
                         restrictToTrustedStoreDomain = true,
+                        isPopupWindow = false,
                         callbacks = callbacks
                     )
                     return true
@@ -207,6 +229,7 @@ object CosmoWebViewHelper {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
+                installPassiveClickContextTracker(view)
                 if (!mainFrameFailed) {
                     callbacks.onPageLoadFinished(url)
                 }
@@ -251,6 +274,12 @@ object CosmoWebViewHelper {
                     callbacks.onBlockedInsecureUrl(url)
                     return@DownloadListener
                 }
+                if (classification.category == UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE &&
+                    !classification.shouldProbeHeaders
+                ) {
+                    callbacks.onDownloadHostingPageRequested(url)
+                    return@DownloadListener
+                }
                 val cookies = CookieManager.getInstance().getCookie(url)
                 val ua = userAgent.orEmpty().ifBlank { webView.settings.userAgentString.orEmpty() }
                 extractMetadataAndDispatchDownload(
@@ -266,6 +295,32 @@ object CosmoWebViewHelper {
         )
     }
 
+    private fun installPassiveClickContextTracker(webView: WebView?) {
+        webView?.evaluateJavascript(
+            """
+            (function() {
+                if (window.__cosmoTrackerInstalled) return;
+                window.__cosmoTrackerInstalled = true;
+                document.addEventListener('click', function(ev) {
+                    try {
+                        var el = ev.target && ev.target.closest ? ev.target.closest('a, button, [role="button"]') : null;
+                        if (!el) return;
+                        window.__cosmoLastClick = {
+                            ts: Date.now(),
+                            href: el.href || '',
+                            hasDownload: el.hasAttribute('download') || el.hasAttribute('data-download'),
+                            text: (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().slice(0, 120),
+                            css: ((typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '')).trim().slice(0, 120),
+                            rel: (el.getAttribute('rel') || '').trim()
+                        };
+                    } catch (e) {}
+                }, true);
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
+
     private fun handlePopupUrl(
         sourceWebView: WebView,
         url: String,
@@ -278,7 +333,7 @@ object CosmoWebViewHelper {
             return
         }
 
-        if (classification.category == UrlClassifier.Category.DOWNLOAD) {
+        if (classification.category == UrlClassifier.Category.DIRECT_DOWNLOAD) {
             val ua = sourceWebView.settings.userAgentString.orEmpty()
             val cookies = CookieManager.getInstance().getCookie(url)
             extractMetadataAndDispatchDownload(
@@ -308,7 +363,7 @@ object CosmoWebViewHelper {
         targetUrl: String,
         initialClassification: UrlClassifier.ClassificationResult,
         restrictToTrustedStoreDomain: Boolean,
-        isPopupWindow: Boolean = false,
+        isPopupWindow: Boolean,
         callbacks: Callbacks
     ) {
         if (webView == null) {
@@ -316,6 +371,7 @@ object CosmoWebViewHelper {
                 webView = null,
                 targetUrl = targetUrl,
                 classification = initialClassification,
+                anchorHint = null,
                 restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
                 isPopupWindow = isPopupWindow,
                 callbacks = callbacks
@@ -330,17 +386,25 @@ object CosmoWebViewHelper {
                     var targetUrl = $escapedUrl;
                     var hasDownload = false;
                     var anchorText = '';
+                    var cssHint = '';
                     var rel = '';
                     var links = document.querySelectorAll('a[href]');
                     for (var i = 0; i < links.length; i++) {
                         if (links[i].href === targetUrl) {
-                            hasDownload = links[i].hasAttribute('download');
-                            anchorText = (links[i].innerText || links[i].getAttribute('aria-label') || '').trim();
+                            hasDownload = links[i].hasAttribute('download') || links[i].hasAttribute('data-download');
+                            anchorText = (links[i].innerText || links[i].textContent || links[i].getAttribute('aria-label') || '').trim();
+                            cssHint = ((typeof links[i].className === 'string' ? links[i].className : '') + ' ' + (links[i].id || '')).trim();
                             rel = (links[i].getAttribute('rel') || '').trim();
                             break;
                         }
                     }
-                    return JSON.stringify({ hasDownload: hasDownload, text: anchorText, rel: rel });
+                    if (!anchorText && !hasDownload && window.__cosmoLastClick && (Date.now() - window.__cosmoLastClick.ts) < 2500) {
+                        hasDownload = !!window.__cosmoLastClick.hasDownload;
+                        anchorText = window.__cosmoLastClick.text || '';
+                        cssHint = window.__cosmoLastClick.css || '';
+                        rel = window.__cosmoLastClick.rel || '';
+                    }
+                    return JSON.stringify({ hasDownload: hasDownload, text: anchorText, css: cssHint, rel: rel });
                 } catch (e) {
                     return '{}';
                 }
@@ -366,7 +430,7 @@ object CosmoWebViewHelper {
         webView: WebView?,
         targetUrl: String,
         classification: UrlClassifier.ClassificationResult,
-        anchorHint: UrlClassifier.AnchorDownloadHint? = null,
+        anchorHint: UrlClassifier.AnchorDownloadHint?,
         restrictToTrustedStoreDomain: Boolean,
         isPopupWindow: Boolean,
         callbacks: Callbacks
@@ -378,7 +442,7 @@ object CosmoWebViewHelper {
             UrlClassifier.Category.BLOCKED_INSECURE -> {
                 callbacks.onBlockedInsecureUrl(targetUrl)
             }
-            UrlClassifier.Category.DOWNLOAD -> {
+            UrlClassifier.Category.DIRECT_DOWNLOAD -> {
                 extractMetadataAndDispatchDownload(
                     webView = webView,
                     url = targetUrl,
@@ -389,14 +453,8 @@ object CosmoWebViewHelper {
                     callbacks = callbacks
                 )
             }
-            UrlClassifier.Category.ADVERTISEMENT -> {
-                callbacks.onAdvertisementRequested(targetUrl)
-            }
-            UrlClassifier.Category.NORMAL_NAVIGATION -> {
-                val host = runCatching { URI(targetUrl).host }.getOrNull()
-                val isTrusted = isTrustedStoreHost(host)
-
-                if (classification.isPotentialDownloadOrCdn || (!isTrusted && isPopupWindow)) {
+            UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE -> {
+                if (classification.shouldProbeHeaders) {
                     probeRemoteUrlAndRoute(
                         webView = webView,
                         originalUrl = targetUrl,
@@ -404,6 +462,31 @@ object CosmoWebViewHelper {
                         cookies = cookies,
                         anchorHint = anchorHint,
                         restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        fallbackAsHostingPage = true,
+                        callbacks = callbacks
+                    )
+                } else {
+                    dispatchHostingPage(webView, targetUrl, restrictToTrustedStoreDomain, callbacks)
+                }
+            }
+            UrlClassifier.Category.ADVERTISEMENT -> {
+                callbacks.onAdvertisementRequested(targetUrl)
+            }
+            UrlClassifier.Category.NORMAL_NAVIGATION -> {
+                val host = runCatching { URI(targetUrl).host }.getOrNull()
+                val isTrusted = isTrustedStoreHost(host)
+
+                if (!isTrusted && isPopupWindow) {
+                    // External popup without reliable classification: inspect headers safely;
+                    // fallback stays normal navigation (never blindly launched as an ad).
+                    probeRemoteUrlAndRoute(
+                        webView = webView,
+                        originalUrl = targetUrl,
+                        userAgent = ua,
+                        cookies = cookies,
+                        anchorHint = anchorHint,
+                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        fallbackAsHostingPage = false,
                         callbacks = callbacks
                     )
                 } else if (isTrusted || !restrictToTrustedStoreDomain) {
@@ -415,6 +498,19 @@ object CosmoWebViewHelper {
         }
     }
 
+    private fun dispatchHostingPage(
+        webView: WebView?,
+        url: String,
+        restrictToTrustedStoreDomain: Boolean,
+        callbacks: Callbacks
+    ) {
+        if (restrictToTrustedStoreDomain) {
+            callbacks.onDownloadHostingPageRequested(url)
+        } else {
+            webView?.loadUrl(url)
+        }
+    }
+
     private fun probeRemoteUrlAndRoute(
         webView: WebView?,
         originalUrl: String,
@@ -422,6 +518,7 @@ object CosmoWebViewHelper {
         cookies: String?,
         anchorHint: UrlClassifier.AnchorDownloadHint?,
         restrictToTrustedStoreDomain: Boolean,
+        fallbackAsHostingPage: Boolean,
         callbacks: Callbacks
     ) {
         probeExecutor.execute {
@@ -439,8 +536,7 @@ object CosmoWebViewHelper {
                     UrlClassifier.Category.BLOCKED_INSECURE -> {
                         callbacks.onBlockedInsecureUrl(originalUrl)
                     }
-                    UrlClassifier.Category.DOWNLOAD -> {
-                        // Never mutate signed URLs: pass originalUrl (or exact redirect target if unchanged)
+                    UrlClassifier.Category.DIRECT_DOWNLOAD -> {
                         extractMetadataAndDispatchDownload(
                             webView = webView,
                             url = originalUrl,
@@ -451,16 +547,23 @@ object CosmoWebViewHelper {
                             callbacks = callbacks
                         )
                     }
+                    UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE -> {
+                        dispatchHostingPage(webView, originalUrl, restrictToTrustedStoreDomain, callbacks)
+                    }
                     UrlClassifier.Category.ADVERTISEMENT -> {
                         callbacks.onAdvertisementRequested(originalUrl)
                     }
                     UrlClassifier.Category.NORMAL_NAVIGATION -> {
-                        val host = runCatching { URI(effectiveUrl).host }.getOrNull()
-                        val isTrusted = isTrustedStoreHost(host)
-                        if (isTrusted || !restrictToTrustedStoreDomain) {
-                            webView?.loadUrl(originalUrl)
+                        if (fallbackAsHostingPage) {
+                            dispatchHostingPage(webView, originalUrl, restrictToTrustedStoreDomain, callbacks)
                         } else {
-                            callbacks.onExternalNavigationRequested(originalUrl)
+                            val host = runCatching { URI(effectiveUrl).host }.getOrNull()
+                            val isTrusted = isTrustedStoreHost(host)
+                            if (isTrusted || !restrictToTrustedStoreDomain) {
+                                webView?.loadUrl(originalUrl)
+                            } else {
+                                callbacks.onExternalNavigationRequested(originalUrl)
+                            }
                         }
                     }
                 }
@@ -620,6 +723,7 @@ object CosmoWebViewHelper {
             UrlClassifier.AnchorDownloadHint(
                 hasDownloadAttribute = json.optBoolean("hasDownload", false),
                 anchorText = json.optString("text").takeIf { it.isNotBlank() },
+                cssHint = json.optString("css").takeIf { it.isNotBlank() },
                 rel = json.optString("rel").takeIf { it.isNotBlank() }
             )
         }.getOrNull()

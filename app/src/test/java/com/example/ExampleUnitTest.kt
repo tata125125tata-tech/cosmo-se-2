@@ -9,21 +9,24 @@ import org.junit.Test
 
 class ExampleUnitTest {
 
-    // Test Case 1: Website normal navigation
+    // Test Case 1: Website normal navigation & Store URL preservation
     @Test
     fun `test 1 website normal navigation stays in Main WebView`() {
         val home = UrlClassifier.classify("https://cosmo-game.pages.dev/")
         val gamePage = UrlClassifier.classify("https://cosmo-game.pages.dev/app?id=132")
         val categoryPage = UrlClassifier.classify("https://cosmo-game.pages.dev/category/action")
+        val unknownExternal = UrlClassifier.classify("https://example.org/blog/review")
 
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, home.category)
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, gamePage.category)
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, categoryPage.category)
+        assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, unknownExternal.category)
+        assertFalse(UrlClassifier.isDesignatedAdUrl("https://example.org/blog/review"))
         assertTrue(UrlClassifier.isTrustedStoreHost("cosmo-game.pages.dev"))
         assertFalse(UrlClassifier.isTrustedStoreHost("evil-cosmo-game.pages.dev"))
     }
 
-    // Test Case 2: Advertisement links -> Floating Ad Browser
+    // Test Case 2: Advertisement links -> Floating Ad Browser (5s countdown, Close disabled until 5s)
     @Test
     fun `test 2 advertisement links classify as ADVERTISEMENT`() {
         val networkAd = UrlClassifier.classify("https://doubleclick.net/promo")
@@ -40,9 +43,43 @@ class ExampleUnitTest {
         assertEquals(UrlClassifier.Category.ADVERTISEMENT, sponsoredAnchor.category)
     }
 
-    // Test Case 3: APK download buttons -> DownloadManager (priority DOWNLOAD > ADVERTISEMENT)
+    // Test Case 3: Game download buttons & hosting pages -> Full-page Browser (never AdBrowserDialog)
     @Test
-    fun `test 3 apk download buttons never misclassified as advertisements`() {
+    fun `test 3 download hosting pages classify as DOWNLOAD_HOSTING_PAGE and never ADVERTISEMENT`() {
+        val mediafirePage = UrlClassifier.classify("https://www.mediafire.com/file/abc123/SpaceRunner.apk/file")
+        val pixeldrainPage = UrlClassifier.classify("https://pixeldrain.com/u/xyz987")
+        val githubRelease = UrlClassifier.classify("https://github.com/cosmo/game/releases/tag/v1.2")
+        val downloadButtonHint = UrlClassifier.classify(
+            url = "https://mirror.example.com/get/space-runner",
+            anchorHint = UrlClassifier.AnchorDownloadHint(
+                hasDownloadAttribute = false,
+                anchorText = "Download APK",
+                cssHint = "btn-download primary"
+            )
+        )
+        val sponsoredDownloadOverride = UrlClassifier.classify(
+            url = "https://mirror.example.com/offer",
+            anchorHint = UrlClassifier.AnchorDownloadHint(
+                hasDownloadAttribute = true,
+                anchorText = "Download XAPK",
+                rel = "sponsored"
+            )
+        )
+        val storeDownloadRoute = UrlClassifier.classify("https://cosmo-game.pages.dev/download/132")
+
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, mediafirePage.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, pixeldrainPage.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, githubRelease.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, downloadButtonHint.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, sponsoredDownloadOverride.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, storeDownloadRoute.category)
+        assertTrue(storeDownloadRoute.shouldProbeHeaders)
+        assertFalse(UrlClassifier.isDesignatedAdUrl("https://www.mediafire.com/file/abc123/SpaceRunner.apk/file"))
+    }
+
+    // Test Case 4: Direct APK/XAPK/OBB download links -> Native Download Engine (Priority 1 > Hosting & Ads)
+    @Test
+    fun `test 4 direct apk xapk and obb links classify as DIRECT_DOWNLOAD`() {
         val directApk = UrlClassifier.classify("https://cosmo-game.pages.dev/files/space-runner.apk")
         val apkInsideAdsPath = UrlClassifier.classify("https://cdn.example.com/ads/space-runner.apk")
         val mimeApk = UrlClassifier.classify(
@@ -54,23 +91,6 @@ class ExampleUnitTest {
             url = "https://cosmo-game.pages.dev/download/132",
             contentDisposition = "attachment; filename*=UTF-8''Space%20Runner%20v2.apk"
         )
-
-        assertEquals(UrlClassifier.Category.DOWNLOAD, directApk.category)
-        assertEquals(DownloadFormat.APK, directApk.packageFormat)
-
-        assertEquals(UrlClassifier.Category.DOWNLOAD, apkInsideAdsPath.category)
-        assertFalse(UrlClassifier.isDesignatedAdUrl("https://cdn.example.com/ads/space-runner.apk"))
-
-        assertEquals(UrlClassifier.Category.DOWNLOAD, mimeApk.category)
-        assertEquals("SpaceRunner_v1.2.apk", mimeApk.suggestedFileName)
-
-        assertEquals(UrlClassifier.Category.DOWNLOAD, rfc5987Apk.category)
-        assertEquals("Space Runner v2.apk", rfc5987Apk.suggestedFileName)
-    }
-
-    // Test Case 4: XAPK and OBB download buttons -> DownloadManager
-    @Test
-    fun `test 4 xapk and obb download buttons classify as DOWNLOAD`() {
         val xapkUrl = UrlClassifier.classify("https://cdn.example.com/game-bundle.xapk")
         val xapkMime = UrlClassifier.classify(
             url = "https://dl.example.com/release/132",
@@ -79,34 +99,53 @@ class ExampleUnitTest {
         )
         val obbUrl = UrlClassifier.classify("https://cdn.example.com/main.102.com.cosmo.game.obb")
 
-        assertEquals(UrlClassifier.Category.DOWNLOAD, xapkUrl.category)
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, directApk.category)
+        assertEquals(DownloadFormat.APK, directApk.packageFormat)
+
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, apkInsideAdsPath.category)
+        assertFalse(UrlClassifier.isDesignatedAdUrl("https://cdn.example.com/ads/space-runner.apk"))
+
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, mimeApk.category)
+        assertEquals("SpaceRunner_v1.2.apk", mimeApk.suggestedFileName)
+
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, rfc5987Apk.category)
+        assertEquals("Space Runner v2.apk", rfc5987Apk.suggestedFileName)
+
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, xapkUrl.category)
         assertEquals(DownloadFormat.XAPK, xapkUrl.packageFormat)
 
-        assertEquals(UrlClassifier.Category.DOWNLOAD, xapkMime.category)
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, xapkMime.category)
         assertEquals(DownloadFormat.XAPK, xapkMime.packageFormat)
 
-        assertEquals(UrlClassifier.Category.DOWNLOAD, obbUrl.category)
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, obbUrl.category)
         assertEquals(DownloadFormat.OBB, obbUrl.packageFormat)
     }
 
-    // Test Case 5: External CDN downloads, signed URL preservation, and HTML hosting page protection
+    // Test Case 5: External CDN signed URLs preserved & HTML hosting pages never downloaded as APK
     @Test
     fun `test 5 external CDN signed URLs preserved and HTML pages never downloaded as APK`() {
         val signedS3Apk = "https://bucket.s3.amazonaws.com/releases/132?response-content-disposition=attachment%3Bfilename%3Dgame.apk&X-Amz-Signature=deadbeef1234"
         val s3Result = UrlClassifier.classify(signedS3Apk)
-        assertEquals(UrlClassifier.Category.DOWNLOAD, s3Result.category)
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, s3Result.category)
         assertEquals(DownloadFormat.APK, s3Result.packageFormat)
         assertTrue(DownloadManagerHelper.isValidHttpsDownloadUrl(signedS3Apk))
 
-        // Signed CDN without extension in URL should be flagged for header probing, NOT treated as an ad
+        // Signed CDN without extension in URL classifies as DOWNLOAD_HOSTING_PAGE with header probing, NOT an ad
         val opaqueR2 = UrlClassifier.classify(
             url = "https://pub-12345.r2.dev/assets/98765?token=abc",
             anchorHint = UrlClassifier.AnchorDownloadHint(hasDownloadAttribute = true, anchorText = "Download APK")
         )
-        assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, opaqueR2.category)
-        assertTrue(opaqueR2.isPotentialDownloadOrCdn)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, opaqueR2.category)
+        assertTrue(opaqueR2.shouldProbeHeaders)
 
-        // HTML hosting page must remain NORMAL_NAVIGATION (never DOWNLOAD)
+        // HTML hosting page with .apk in URL must remain DOWNLOAD_HOSTING_PAGE (never DIRECT_DOWNLOAD)
+        val htmlHostingPage = UrlClassifier.classify(
+            url = "https://www.mediafire.com/file/game.apk",
+            mimeType = "text/html; charset=utf-8"
+        )
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, htmlHostingPage.category)
+
+        // Unmarked HTML page must remain NORMAL_NAVIGATION (never DIRECT_DOWNLOAD)
         val htmlPage = UrlClassifier.classify(
             url = "https://mirror.example.com/file/game.apk",
             mimeType = "text/html; charset=utf-8"

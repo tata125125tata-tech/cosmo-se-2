@@ -204,6 +204,10 @@ class MainActivity : AppCompatActivity() {
                     showExternalNavigationDialog(url)
                 }
 
+                override fun onDownloadHostingPageRequested(url: String) {
+                    openBrowserActivity(url, isDownloadHostingFlow = true)
+                }
+
                 override fun onAdvertisementRequested(url: String) {
                     openFloatingAdBrowser(url)
                 }
@@ -258,7 +262,7 @@ class MainActivity : AppCompatActivity() {
                         }.show()
                 }
                 is DownloadManagerHelper.EnqueueResult.HostingPage -> {
-                    showHostingPageDialog(result.url)
+                    openBrowserActivity(result.url, isDownloadHostingFlow = true)
                 }
                 is DownloadManagerHelper.EnqueueResult.Unsupported -> {
                     MaterialAlertDialogBuilder(this@MainActivity)
@@ -269,20 +273,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun showHostingPageDialog(url: String) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.hosting_page_title)
-            .setMessage(getString(R.string.hosting_page_message, url))
-            .setPositiveButton(R.string.action_open_in_browser) { _, _ ->
-                openBrowserActivity(url)
-            }
-            .setNeutralButton(R.string.action_open_external) { _, _ ->
-                openInExternalBrowser(url)
-            }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
     }
 
     private fun showExternalNavigationDialog(url: String) {
@@ -335,10 +325,13 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
-    private fun openBrowserActivity(url: String) {
+    private fun openBrowserActivity(url: String, isDownloadHostingFlow: Boolean = false) {
         val intent = Intent(this, WebViewActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            if (!isDownloadHostingFlow) {
+                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
             putExtra(WebViewActivity.EXTRA_URL, url)
+            putExtra(WebViewActivity.EXTRA_IS_DOWNLOAD_HOSTING_FLOW, isDownloadHostingFlow)
         }
         startActivity(intent)
     }

@@ -160,7 +160,8 @@ class AdBrowserDialog : DialogFragment() {
                 val targetUrl = request?.url?.toString() ?: return false
                 val classification = UrlClassifier.classify(targetUrl)
                 if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE ||
-                    classification.category == UrlClassifier.Category.DOWNLOAD
+                    classification.category == UrlClassifier.Category.DIRECT_DOWNLOAD ||
+                    classification.category == UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE
                 ) {
                     return true
                 }
