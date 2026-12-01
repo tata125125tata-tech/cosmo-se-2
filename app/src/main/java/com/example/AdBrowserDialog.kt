@@ -157,9 +157,11 @@ class AdBrowserDialog : DialogFragment() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
-                if (scheme != "https") {
+                val targetUrl = request?.url?.toString() ?: return false
+                val classification = UrlClassifier.classify(targetUrl)
+                if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE ||
+                    classification.category == UrlClassifier.Category.DOWNLOAD
+                ) {
                     return true
                 }
                 return false

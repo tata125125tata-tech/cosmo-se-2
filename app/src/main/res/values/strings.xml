@@ -97,6 +97,8 @@
     <!-- Notifications -->
     <string name="notif_channel_name">Download Progress</string>
     <string name="notif_channel_desc">Real-time download progress and completion notifications</string>
+    <string name="notif_new_games_channel_name">New Game Releases</string>
+    <string name="notif_new_games_channel_desc">Alerts when new games are uploaded to COSMO GAME STORE</string>
     <string name="notif_downloading_title">%1$s</string>
     <string name="notif_downloading_text">%1$d%% • %2$s</string>
     <string name="notif_paused_text">Paused at %1$d%% • %2$s</string>
@@ -104,6 +106,7 @@
     <string name="notif_completed_text">%1$s is ready to install.</string>
     <string name="notif_failed_title">Download failed</string>
     <string name="notif_failed_text">%1$s did not finish. Tap to retry.</string>
+    <string name="deep_link_invalid_game_id">Game link could not be matched; showing Store home.</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -113,6 +116,19 @@
     <string name="theme_light">Light Mode</string>
     <string name="theme_dark">Dark Mode</string>
 
+    <string name="settings_section_notifications">Notifications</string>
+    <string name="settings_new_game_notif_title">New Game Notifications</string>
+    <string name="settings_new_game_notif_desc">Receive push alerts when a new game is uploaded to the store</string>
+    <string name="settings_new_game_status_disabled">Disabled in app settings</string>
+    <string name="settings_new_game_status_permission_needed">Notification permission denied — tap Permission Status below to enable</string>
+    <string name="settings_new_game_status_firebase_missing">Firebase not configured yet (add app/google-services.json)</string>
+    <string name="settings_new_game_status_initializing">Initializing Firebase Cloud Messaging registration…</string>
+    <string name="settings_new_game_status_awaiting_backend">FCM token ready; awaiting backend registration endpoint</string>
+    <string name="settings_new_game_status_registered">Subscribed for new game push notifications</string>
+    <string name="settings_new_game_status_sync_retry">Token saved locally; backend sync will retry automatically</string>
+    <string name="settings_system_notif_title">Open Android Notification Settings</string>
+    <string name="settings_system_notif_desc">Manage system notification channels and sound preferences</string>
+
     <string name="settings_section_downloads">Download Settings</string>
     <string name="settings_download_location_title">Download Location</string>
     <string name="settings_wifi_only_title">Wi-Fi Only Downloads</string>
@@ -121,9 +137,9 @@
     <string name="settings_mobile_data_desc">Permit package downloads over cellular connections</string>
     <string name="settings_resumable_engine_title">Resumable HTTP Engine</string>
     <string name="settings_resumable_engine_desc">Enable pause and byte-range resume for supported servers; uses Android DownloadManager when disabled</string>
-    <string name="settings_notifications_title">Notification Settings</string>
-    <string name="settings_notifications_granted">Allowed — Progress and completion alerts enabled</string>
-    <string name="settings_notifications_missing">Disabled — Tap to enable download notifications</string>
+    <string name="settings_notifications_title">Notification Permission Status</string>
+    <string name="settings_notifications_granted">Allowed — Downloads and new game alerts permitted</string>
+    <string name="settings_notifications_missing">Denied — Tap to allow notifications or open Android settings</string>
     <string name="settings_open_downloads_title">Manage Downloads</string>
     <string name="settings_open_downloads_desc">View offline history, active transfers, and downloaded packages</string>
     <string name="settings_clear_cache_title">Clear WebView Cache</string>
@@ -150,7 +166,7 @@
     <string name="settings_about_title">About</string>
     <string name="settings_about_body">COSMO GAME STORE loads the official Cosmo Game Store web interface inside Android WebView and provides native background downloading, Room offline history, and FileProvider/PackageInstaller APK &amp; XAPK installation.</string>
     <string name="settings_licenses_title">Open Source Licenses</string>
-    <string name="settings_licenses_body">Built with AndroidX (AppCompat, Material Components, ConstraintLayout, RecyclerView, SwipeRefreshLayout, WebKit, Room, WorkManager, Core SplashScreen), Kotlin Coroutines, and Coil (Apache License 2.0).</string>
+    <string name="settings_licenses_body">Built with AndroidX (AppCompat, Material Components, ConstraintLayout, RecyclerView, SwipeRefreshLayout, WebKit, Room, WorkManager, Core SplashScreen), Kotlin Coroutines, Firebase Messaging, and Coil (Apache License 2.0).</string>
     <string name="settings_privacy_title">Privacy Policy</string>
     <string name="settings_privacy_body">COSMO GAME STORE stores download metadata and preferences locally on your device using Room Database and SharedPreferences. Web pages and downloads are fetched directly over HTTPS from the store and its download hosts without third-party analytics SDKs.</string>
 </resources>

@@ -31,7 +31,11 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        if (granted) {
+            NewGamePushManager.initializeAndSync(this)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -50,10 +54,53 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
         observeDownloadsBadge()
 
-        if (savedInstanceState != null) {
+        val initialDeepLinkUrl = resolveDeepLinkUrl(intent, showFeedbackOnInvalid = true)
+        if (initialDeepLinkUrl != null) {
+            binding.storeWebView.loadUrl(initialDeepLinkUrl)
+        } else if (savedInstanceState != null) {
             binding.storeWebView.restoreState(savedInstanceState)
         } else {
             binding.storeWebView.loadUrl(CosmoWebViewHelper.STORE_URL)
+        }
+
+        if (ThemeManager.isNewGameNotificationsEnabled(this) &&
+            !ThemeManager.hasPromptedNotificationPermission(this)
+        ) {
+            ThemeManager.setPromptedNotificationPermission(this, true)
+            requestNotificationPermissionIfNeeded()
+        }
+        NewGamePushManager.initializeAndSync(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val targetUrl = resolveDeepLinkUrl(intent, showFeedbackOnInvalid = true)
+        if (targetUrl != null) {
+            (supportFragmentManager.findFragmentByTag(AdBrowserDialog.TAG) as? AdBrowserDialog)
+                ?.dismissAllowingStateLoss()
+            binding.storeErrorLayout.visibility = View.GONE
+            if (targetUrl != binding.storeWebView.url) {
+                binding.storeWebView.loadUrl(targetUrl)
+            }
+        }
+    }
+
+    private fun resolveDeepLinkUrl(intent: Intent?, showFeedbackOnInvalid: Boolean): String? {
+        return when (val resolution = DeepLinkHandler.resolveFromIntent(intent)) {
+            is DeepLinkHandler.DeepLinkResolution.GameDetail -> resolution.targetUrl
+            is DeepLinkHandler.DeepLinkResolution.StoreHome -> resolution.targetUrl
+            is DeepLinkHandler.DeepLinkResolution.InvalidGameId -> {
+                if (showFeedbackOnInvalid) {
+                    Snackbar.make(
+                        binding.mainRoot,
+                        R.string.deep_link_invalid_game_id,
+                        Snackbar.LENGTH_SHORT
+                    ).setAnchorView(binding.bottomNavigation).show()
+                }
+                resolution.fallbackUrl
+            }
+            DeepLinkHandler.DeepLinkResolution.Ignored -> null
         }
     }
 

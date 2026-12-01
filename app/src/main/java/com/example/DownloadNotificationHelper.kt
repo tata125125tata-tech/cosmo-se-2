@@ -19,6 +19,7 @@ object DownloadNotificationHelper {
 
     private const val CHANNEL_PROGRESS_ID = "cosmo_downloads_progress"
     private const val CHANNEL_STATUS_ID = "cosmo_downloads_status"
+    const val CHANNEL_NEW_GAMES_ID = "cosmo_new_games"
 
     @Volatile
     private var cachedLogoBitmap: Bitmap? = null
@@ -41,9 +42,22 @@ object DownloadNotificationHelper {
             ).apply {
                 description = context.getString(R.string.notif_channel_desc)
             }
+            val newGamesChannel = NotificationChannel(
+                CHANNEL_NEW_GAMES_ID,
+                context.getString(R.string.notif_new_games_channel_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.notif_new_games_channel_desc)
+            }
             manager.createNotificationChannel(progressChannel)
             manager.createNotificationChannel(statusChannel)
+            manager.createNotificationChannel(newGamesChannel)
         }
+    }
+
+    fun areNotificationsAllowed(context: Context): Boolean {
+        return hasNotificationPermission(context) &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -122,6 +136,47 @@ object DownloadNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
 
         NotificationManagerCompat.from(context).notify(notificationIdFor(item.id), builder.build())
+    }
+
+    fun showNewGameNotification(
+        context: Context,
+        payload: NewGameNotificationPayload
+    ): Boolean {
+        if (!NotificationDeduplicator.shouldShowNotification(
+                permissionGranted = areNotificationsAllowed(context),
+                userEnabled = ThemeManager.isNewGameNotificationsEnabled(context)
+            )
+        ) {
+            return false
+        }
+
+        ensureChannels(context)
+        val notificationId = NotificationDeduplicator.notificationIdForGame(payload.gameId)
+        val clickIntent = DeepLinkHandler.createNotificationClickIntent(
+            context = context,
+            gameId = payload.gameId,
+            gameName = payload.gameName,
+            deepLink = payload.deepLink
+        )
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            clickIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_NEW_GAMES_ID)
+            .setSmallIcon(R.drawable.ic_notification_cosmo)
+            .setLargeIcon(getOfficialLogoBitmap(context))
+            .setContentTitle(payload.title)
+            .setContentText(payload.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        return true
     }
 
     fun cancelNotification(context: Context, downloadId: Long) {

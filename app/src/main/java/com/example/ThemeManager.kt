@@ -10,6 +10,8 @@ object ThemeManager {
     private const val KEY_WIFI_ONLY = "wifi_only_downloads"
     private const val KEY_ALLOW_MOBILE_DATA = "allow_mobile_data_downloads"
     private const val KEY_RESUMABLE_ENGINE = "prefer_resumable_engine"
+    private const val KEY_NEW_GAME_NOTIFICATIONS_ENABLED = "new_game_notifications_enabled"
+    private const val KEY_PROMPTED_NOTIF_PERMISSION = "prompted_notification_permission"
 
     enum class ThemeMode(val storageValue: String) {
         FOLLOW_SYSTEM("system"),
@@ -84,6 +86,30 @@ object ThemeManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_RESUMABLE_ENGINE, enabled)
+            .apply()
+    }
+
+    fun isNewGameNotificationsEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_NEW_GAME_NOTIFICATIONS_ENABLED, true)
+    }
+
+    fun setNewGameNotificationsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NEW_GAME_NOTIFICATIONS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun hasPromptedNotificationPermission(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PROMPTED_NOTIF_PERMISSION, false)
+    }
+
+    fun setPromptedNotificationPermission(context: Context, prompted: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PROMPTED_NOTIF_PERMISSION, prompted)
             .apply()
     }
 }

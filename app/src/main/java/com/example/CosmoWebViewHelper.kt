@@ -2,8 +2,9 @@ package com.example
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -15,29 +16,19 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Executors
 
 object CosmoWebViewHelper {
 
-    const val STORE_URL = "https://cosmo-game.pages.dev/"
-    const val TRUSTED_STORE_HOST = "cosmo-game.pages.dev"
+    const val STORE_URL = UrlClassifier.STORE_URL
+    const val TRUSTED_STORE_HOST = UrlClassifier.TRUSTED_STORE_HOST
 
-    private val AD_HOST_KEYWORDS = listOf(
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "adservice.google.com",
-        "adsterra",
-        "monetag",
-        "propellerads",
-        "hilltopads",
-        "popads",
-        "popcash",
-        "adclick",
-        "adserver",
-        "clickadu",
-        "exoclick"
-    )
+    private val probeExecutor = Executors.newCachedThreadPool()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     data class DownloadRequestPayload(
         val url: String,
@@ -114,20 +105,25 @@ object CosmoWebViewHelper {
             ): Boolean {
                 val context = view?.context ?: return false
                 val tempWebView = WebView(context)
+                var dispatched = false
                 tempWebView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         innerView: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
                         val url = request?.url?.toString().orEmpty()
-                        handlePopupUrl(view, url, callbacks)
+                        if (!dispatched && url.isNotBlank()) {
+                            dispatched = true
+                            handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
+                        }
                         tempWebView.destroy()
                         return true
                     }
 
                     override fun onPageStarted(innerView: WebView?, url: String?, favicon: Bitmap?) {
-                        if (!url.isNullOrBlank()) {
-                            handlePopupUrl(view, url, callbacks)
+                        if (!dispatched && !url.isNullOrBlank()) {
+                            dispatched = true
+                            handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
                         }
                         tempWebView.stopLoading()
                         tempWebView.destroy()
@@ -149,22 +145,18 @@ object CosmoWebViewHelper {
             ): Boolean {
                 val targetUri = request?.url ?: return false
                 val targetUrl = targetUri.toString()
-                val scheme = targetUri.scheme?.lowercase(Locale.US).orEmpty()
+                val classification = UrlClassifier.classify(targetUrl)
 
-                if (scheme != "https") {
+                if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE) {
                     callbacks.onBlockedInsecureUrl(targetUrl)
                     return true
                 }
 
-                // Never intercept direct APK/XAPK/OBB downloads as ads
-                if (isDirectPackagePath(targetUri)) {
+                // Priority 1: DOWNLOAD > ADVERTISEMENT > NORMAL NAVIGATION
+                if (classification.category == UrlClassifier.Category.DOWNLOAD) {
                     val ua = view?.settings?.userAgentString.orEmpty()
                     val cookies = CookieManager.getInstance().getCookie(targetUrl)
-                    val guessedMime = if (targetUri.path?.lowercase(Locale.US)?.endsWith(".xapk") == true) {
-                        DownloadManagerHelper.XAPK_MIME_TYPE
-                    } else {
-                        DownloadManagerHelper.APK_MIME_TYPE
-                    }
+                    val guessedMime = guessMimeForFormat(classification.packageFormat)
                     extractMetadataAndDispatchDownload(
                         webView = view,
                         url = targetUrl,
@@ -177,18 +169,33 @@ object CosmoWebViewHelper {
                     return true
                 }
 
-                // Designated advertisement link: open in native floating ad browser
-                if (request.isForMainFrame && isDesignatedAdUrl(targetUrl)) {
-                    callbacks.onAdvertisementRequested(targetUrl)
+                // Priority 2: Designated advertisement link
+                if (request.isForMainFrame &&
+                    classification.category == UrlClassifier.Category.ADVERTISEMENT
+                ) {
+                    inspectAnchorAndRoute(
+                        webView = view,
+                        targetUrl = targetUrl,
+                        initialClassification = classification,
+                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        callbacks = callbacks
+                    )
                     return true
                 }
 
-                if (restrictToTrustedStoreDomain && !isTrustedStoreHost(targetUri.host)) {
-                    if (request.isForMainFrame) {
-                        callbacks.onExternalNavigationRequested(targetUrl)
-                        return true
-                    }
+                // Priority 3: External links or potential CDN downloads from Store WebView
+                val isTrusted = isTrustedStoreHost(targetUri.host)
+                if (request.isForMainFrame && restrictToTrustedStoreDomain && !isTrusted) {
+                    inspectAnchorAndRoute(
+                        webView = view,
+                        targetUrl = targetUrl,
+                        initialClassification = classification,
+                        restrictToTrustedStoreDomain = true,
+                        callbacks = callbacks
+                    )
+                    return true
                 }
+
                 return false
             }
 
@@ -235,6 +242,15 @@ object CosmoWebViewHelper {
         webView.setDownloadListener(
             DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 if (url.isNullOrBlank()) return@DownloadListener
+                val classification = UrlClassifier.classify(
+                    url = url,
+                    mimeType = mimeType,
+                    contentDisposition = contentDisposition
+                )
+                if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE) {
+                    callbacks.onBlockedInsecureUrl(url)
+                    return@DownloadListener
+                }
                 val cookies = CookieManager.getInstance().getCookie(url)
                 val ua = userAgent.orEmpty().ifBlank { webView.settings.userAgentString.orEmpty() }
                 extractMetadataAndDispatchDownload(
@@ -250,13 +266,19 @@ object CosmoWebViewHelper {
         )
     }
 
-    private fun handlePopupUrl(sourceWebView: WebView, url: String, callbacks: Callbacks) {
-        if (!isSafeHttpsUrl(url)) {
+    private fun handlePopupUrl(
+        sourceWebView: WebView,
+        url: String,
+        restrictToTrustedStoreDomain: Boolean,
+        callbacks: Callbacks
+    ) {
+        val classification = UrlClassifier.classify(url)
+        if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE) {
             callbacks.onBlockedInsecureUrl(url)
             return
         }
-        val uri = Uri.parse(url)
-        if (isDirectPackagePath(uri)) {
+
+        if (classification.category == UrlClassifier.Category.DOWNLOAD) {
             val ua = sourceWebView.settings.userAgentString.orEmpty()
             val cookies = CookieManager.getInstance().getCookie(url)
             extractMetadataAndDispatchDownload(
@@ -264,17 +286,238 @@ object CosmoWebViewHelper {
                 url = url,
                 userAgent = ua,
                 contentDisposition = null,
-                mimeType = null,
+                mimeType = guessMimeForFormat(classification.packageFormat),
                 cookies = cookies,
                 callbacks = callbacks
             )
             return
         }
-        if (isTrustedStoreHost(uri.host)) {
-            sourceWebView.loadUrl(url)
-        } else {
-            callbacks.onAdvertisementRequested(url)
+
+        inspectAnchorAndRoute(
+            webView = sourceWebView,
+            targetUrl = url,
+            initialClassification = classification,
+            restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+            isPopupWindow = true,
+            callbacks = callbacks
+        )
+    }
+
+    private fun inspectAnchorAndRoute(
+        webView: WebView?,
+        targetUrl: String,
+        initialClassification: UrlClassifier.ClassificationResult,
+        restrictToTrustedStoreDomain: Boolean,
+        isPopupWindow: Boolean = false,
+        callbacks: Callbacks
+    ) {
+        if (webView == null) {
+            routeAfterClassification(
+                webView = null,
+                targetUrl = targetUrl,
+                classification = initialClassification,
+                restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                isPopupWindow = isPopupWindow,
+                callbacks = callbacks
+            )
+            return
         }
+
+        val escapedUrl = JSONObject.quote(targetUrl)
+        val script = """
+            (function() {
+                try {
+                    var targetUrl = $escapedUrl;
+                    var hasDownload = false;
+                    var anchorText = '';
+                    var rel = '';
+                    var links = document.querySelectorAll('a[href]');
+                    for (var i = 0; i < links.length; i++) {
+                        if (links[i].href === targetUrl) {
+                            hasDownload = links[i].hasAttribute('download');
+                            anchorText = (links[i].innerText || links[i].getAttribute('aria-label') || '').trim();
+                            rel = (links[i].getAttribute('rel') || '').trim();
+                            break;
+                        }
+                    }
+                    return JSON.stringify({ hasDownload: hasDownload, text: anchorText, rel: rel });
+                } catch (e) {
+                    return '{}';
+                }
+            })();
+        """.trimIndent()
+
+        webView.evaluateJavascript(script) { raw ->
+            val hint = parseAnchorHint(raw)
+            val refined = UrlClassifier.classify(url = targetUrl, anchorHint = hint)
+            routeAfterClassification(
+                webView = webView,
+                targetUrl = targetUrl,
+                classification = refined,
+                anchorHint = hint,
+                restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                isPopupWindow = isPopupWindow,
+                callbacks = callbacks
+            )
+        }
+    }
+
+    private fun routeAfterClassification(
+        webView: WebView?,
+        targetUrl: String,
+        classification: UrlClassifier.ClassificationResult,
+        anchorHint: UrlClassifier.AnchorDownloadHint? = null,
+        restrictToTrustedStoreDomain: Boolean,
+        isPopupWindow: Boolean,
+        callbacks: Callbacks
+    ) {
+        val ua = webView?.settings?.userAgentString.orEmpty()
+        val cookies = CookieManager.getInstance().getCookie(targetUrl)
+
+        when (classification.category) {
+            UrlClassifier.Category.BLOCKED_INSECURE -> {
+                callbacks.onBlockedInsecureUrl(targetUrl)
+            }
+            UrlClassifier.Category.DOWNLOAD -> {
+                extractMetadataAndDispatchDownload(
+                    webView = webView,
+                    url = targetUrl,
+                    userAgent = ua,
+                    contentDisposition = null,
+                    mimeType = guessMimeForFormat(classification.packageFormat),
+                    cookies = cookies,
+                    callbacks = callbacks
+                )
+            }
+            UrlClassifier.Category.ADVERTISEMENT -> {
+                callbacks.onAdvertisementRequested(targetUrl)
+            }
+            UrlClassifier.Category.NORMAL_NAVIGATION -> {
+                val host = runCatching { URI(targetUrl).host }.getOrNull()
+                val isTrusted = isTrustedStoreHost(host)
+
+                if (classification.isPotentialDownloadOrCdn || (!isTrusted && isPopupWindow)) {
+                    probeRemoteUrlAndRoute(
+                        webView = webView,
+                        originalUrl = targetUrl,
+                        userAgent = ua,
+                        cookies = cookies,
+                        anchorHint = anchorHint,
+                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                        callbacks = callbacks
+                    )
+                } else if (isTrusted || !restrictToTrustedStoreDomain) {
+                    webView?.loadUrl(targetUrl)
+                } else {
+                    callbacks.onExternalNavigationRequested(targetUrl)
+                }
+            }
+        }
+    }
+
+    private fun probeRemoteUrlAndRoute(
+        webView: WebView?,
+        originalUrl: String,
+        userAgent: String,
+        cookies: String?,
+        anchorHint: UrlClassifier.AnchorDownloadHint?,
+        restrictToTrustedStoreDomain: Boolean,
+        callbacks: Callbacks
+    ) {
+        probeExecutor.execute {
+            val probe = probeHeadWithRedirects(originalUrl, userAgent, cookies)
+            val effectiveUrl = probe.finalUrl ?: originalUrl
+            val finalClassification = UrlClassifier.classify(
+                url = effectiveUrl,
+                mimeType = probe.contentType,
+                contentDisposition = probe.contentDisposition,
+                anchorHint = anchorHint
+            )
+
+            mainHandler.post {
+                when (finalClassification.category) {
+                    UrlClassifier.Category.BLOCKED_INSECURE -> {
+                        callbacks.onBlockedInsecureUrl(originalUrl)
+                    }
+                    UrlClassifier.Category.DOWNLOAD -> {
+                        // Never mutate signed URLs: pass originalUrl (or exact redirect target if unchanged)
+                        extractMetadataAndDispatchDownload(
+                            webView = webView,
+                            url = originalUrl,
+                            userAgent = userAgent,
+                            contentDisposition = probe.contentDisposition,
+                            mimeType = probe.contentType ?: guessMimeForFormat(finalClassification.packageFormat),
+                            cookies = cookies,
+                            callbacks = callbacks
+                        )
+                    }
+                    UrlClassifier.Category.ADVERTISEMENT -> {
+                        callbacks.onAdvertisementRequested(originalUrl)
+                    }
+                    UrlClassifier.Category.NORMAL_NAVIGATION -> {
+                        val host = runCatching { URI(effectiveUrl).host }.getOrNull()
+                        val isTrusted = isTrustedStoreHost(host)
+                        if (isTrusted || !restrictToTrustedStoreDomain) {
+                            webView?.loadUrl(originalUrl)
+                        } else {
+                            callbacks.onExternalNavigationRequested(originalUrl)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private data class ProbeSnapshot(
+        val finalUrl: String?,
+        val contentType: String?,
+        val contentDisposition: String?
+    )
+
+    private fun probeHeadWithRedirects(
+        urlString: String,
+        userAgent: String,
+        cookies: String?
+    ): ProbeSnapshot {
+        var currentUrl = urlString
+        var redirects = 0
+        while (redirects < 5) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = false
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
+                    if (!cookies.isNullOrBlank()) setRequestProperty("Cookie", cookies)
+                }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                    if (!location.isNullOrBlank()) {
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        if (!isSafeHttpsUrl(nextUrl)) {
+                            return ProbeSnapshot(nextUrl, null, null)
+                        }
+                        currentUrl = nextUrl
+                        redirects++
+                        continue
+                    }
+                }
+                if (code == HttpURLConnection.HTTP_BAD_METHOD || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    return ProbeSnapshot(currentUrl, null, null)
+                }
+                val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+                val disposition = conn.getHeaderField("Content-Disposition")
+                return ProbeSnapshot(currentUrl, contentType, disposition)
+            } catch (_: Exception) {
+                return ProbeSnapshot(currentUrl, null, null)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return ProbeSnapshot(currentUrl, null, null)
     }
 
     private fun extractMetadataAndDispatchDownload(
@@ -345,11 +588,7 @@ object CosmoWebViewHelper {
             var parsedName: String? = null
             var parsedIcon: String? = null
             runCatching {
-                val unquoted = if (rawResult != null && rawResult.startsWith("\"")) {
-                    JSONObject("{\"v\":$rawResult}").getString("v")
-                } else {
-                    rawResult.orEmpty()
-                }
+                val unquoted = unquoteJsResult(rawResult)
                 if (unquoted.startsWith("{")) {
                     val json = JSONObject(unquoted)
                     parsedName = json.optString("title").takeIf { it.isNotBlank() }
@@ -373,39 +612,46 @@ object CosmoWebViewHelper {
         }
     }
 
+    private fun parseAnchorHint(rawResult: String?): UrlClassifier.AnchorDownloadHint? {
+        return runCatching {
+            val unquoted = unquoteJsResult(rawResult)
+            if (!unquoted.startsWith("{")) return@runCatching null
+            val json = JSONObject(unquoted)
+            UrlClassifier.AnchorDownloadHint(
+                hasDownloadAttribute = json.optBoolean("hasDownload", false),
+                anchorText = json.optString("text").takeIf { it.isNotBlank() },
+                rel = json.optString("rel").takeIf { it.isNotBlank() }
+            )
+        }.getOrNull()
+    }
+
+    private fun unquoteJsResult(rawResult: String?): String {
+        if (rawResult.isNullOrBlank()) return ""
+        return if (rawResult.startsWith("\"")) {
+            JSONObject("{\"v\":$rawResult}").getString("v")
+        } else {
+            rawResult
+        }
+    }
+
+    private fun guessMimeForFormat(format: DownloadFormat?): String? {
+        return when (format) {
+            DownloadFormat.APK -> DownloadManagerHelper.APK_MIME_TYPE
+            DownloadFormat.XAPK -> DownloadManagerHelper.XAPK_MIME_TYPE
+            DownloadFormat.OBB -> "application/octet-stream"
+            else -> null
+        }
+    }
+
     fun isTrustedStoreHost(host: String?): Boolean {
-        if (host.isNullOrBlank()) return false
-        val lower = host.lowercase(Locale.US)
-        return lower == TRUSTED_STORE_HOST || lower.endsWith(".$TRUSTED_STORE_HOST")
+        return UrlClassifier.isTrustedStoreHost(host)
     }
 
     fun isSafeHttpsUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
-        return uri.scheme?.lowercase(Locale.US) == "https" && !uri.host.isNullOrBlank()
+        return UrlClassifier.isSafeHttpsUrl(url)
     }
 
     fun isDesignatedAdUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
-        val path = uri.path?.lowercase(Locale.US).orEmpty()
-        if (path.endsWith(".apk") || path.endsWith(".xapk") || path.endsWith(".obb")) return false
-
-        val host = uri.host?.lowercase(Locale.US).orEmpty()
-        if (AD_HOST_KEYWORDS.any { host.contains(it) }) {
-            return true
-        }
-        if (path.contains("/ads/") || path.contains("/ad/") || path.contains("/sponsor/")) {
-            return true
-        }
-        val query = uri.query?.lowercase(Locale.US).orEmpty()
-        return query.contains("utm_source=cosmo_ad") ||
-            query.contains("ad_url=") ||
-            query.contains("cosmo_ad=1")
-    }
-
-    private fun isDirectPackagePath(uri: Uri): Boolean {
-        val path = uri.path?.lowercase(Locale.US).orEmpty()
-        return path.endsWith(".apk") || path.endsWith(".xapk") || path.endsWith(".obb")
+        return UrlClassifier.isDesignatedAdUrl(url)
     }
 }

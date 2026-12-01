@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.cosmogamestore.vkpqzm",
+      "sha256_cert_fingerprints": [
+        "5E:CB:51:51:37:58:2D:1D:4F:E5:E9:C4:64:48:DF:B2:BA:0D:D1:5F:FA:48:1D:71:49:FA:D4:84:52:8B:4D:7C"
+      ]
+    }
+  }
+]

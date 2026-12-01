@@ -32,7 +32,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
+        if (granted && ThemeManager.isNewGameNotificationsEnabled(this)) {
+            NewGamePushManager.initializeAndSync(this)
+        }
         refreshPermissionAndDeviceInfo()
     }
 
@@ -68,6 +71,7 @@ class SettingsActivity : AppCompatActivity() {
 
         applyWindowInsets()
         setupAppearanceControls()
+        setupNotificationControls()
         setupDownloadControls()
         setupInstallationControls()
         setupApplicationRows()
@@ -111,6 +115,66 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupNotificationControls() {
+        var syncingSwitch = true
+        binding.switchNewGameNotifications.isChecked = ThemeManager.isNewGameNotificationsEnabled(this)
+        syncingSwitch = false
+
+        binding.switchNewGameNotifications.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingSwitch) return@setOnCheckedChangeListener
+            NewGamePushManager.setNewGameNotificationsEnabled(this, isChecked)
+            if (isChecked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !DownloadNotificationHelper.hasNotificationPermission(this)
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            refreshPermissionAndDeviceInfo()
+        }
+
+        binding.settingsNotifRow.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !DownloadNotificationHelper.hasNotificationPermission(this)
+            ) {
+                if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
+                    !ThemeManager.hasPromptedNotificationPermission(this)
+                ) {
+                    ThemeManager.setPromptedNotificationPermission(this, true)
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openAndroidNotificationSettings()
+                }
+            } else {
+                openAndroidNotificationSettings()
+            }
+        }
+
+        binding.settingsOpenSystemNotifRow.setOnClickListener {
+            openAndroidNotificationSettings()
+        }
+    }
+
+    private fun openAndroidNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+        }
+        val launched = runCatching { startActivity(intent) }.isSuccess
+        if (!launched) {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    }
+                )
+            }
+        }
+    }
+
     private fun setupDownloadControls() {
         binding.settingsDownloadLocationValue.text = downloadHelper.getDownloadDirectoryDisplayPath()
 
@@ -139,19 +203,6 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchResumableEngine.setOnCheckedChangeListener { _, isChecked ->
             if (syncingSwitches) return@setOnCheckedChangeListener
             ThemeManager.setPreferResumableEngine(this, isChecked)
-        }
-
-        binding.settingsNotifRow.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !DownloadNotificationHelper.hasNotificationPermission(this)
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                }
-                runCatching { startActivity(intent) }
-            }
         }
 
         binding.settingsManageDownloadsRow.setOnClickListener {
@@ -227,7 +278,7 @@ class SettingsActivity : AppCompatActivity() {
             )
         )
 
-        val notifGranted = DownloadNotificationHelper.hasNotificationPermission(this)
+        val notifGranted = DownloadNotificationHelper.areNotificationsAllowed(this)
         binding.settingsNotifStatus.text = getString(
             if (notifGranted) R.string.settings_notifications_granted
             else R.string.settings_notifications_missing
@@ -235,9 +286,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.settingsNotifStatus.setTextColor(
             ContextCompat.getColor(
                 this,
-                if (notifGranted) R.color.cosmo_success else R.color.cosmo_text_secondary
+                if (notifGranted) R.color.cosmo_success else R.color.cosmo_warning
             )
         )
+        binding.settingsNewGamePushStatus.text = NewGamePushManager.getPushStatusSummary(this)
 
         binding.settingsObbPermStatus.text = ObbManager.getObbAccessSummary(this)
 

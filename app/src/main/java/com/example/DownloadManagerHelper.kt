@@ -704,11 +704,7 @@ class DownloadManagerHelper private constructor(context: Context) {
         }
 
         fun isValidHttpsDownloadUrl(url: String?): Boolean {
-            if (url.isNullOrBlank()) return false
-            val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
-            val host = uri.host
-            return scheme == "https" && !host.isNullOrBlank()
+            return UrlClassifier.isSafeHttpsUrl(url)
         }
 
         fun resolveSafeFileName(
@@ -716,6 +712,14 @@ class DownloadManagerHelper private constructor(context: Context) {
             contentDisposition: String?,
             mimeType: String?
         ): String {
+            val fromDisposition = UrlClassifier.extractFileNameFromContentDisposition(contentDisposition)
+            if (!fromDisposition.isNullOrBlank()) {
+                return sanitizeFileName(fromDisposition)
+            }
+            val fromQuery = UrlClassifier.extractPackageFileNameFromQuery(url)
+            if (!fromQuery.isNullOrBlank()) {
+                return sanitizeFileName(fromQuery)
+            }
             val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
             return sanitizeFileName(guessed)
         }
@@ -738,6 +742,8 @@ class DownloadManagerHelper private constructor(context: Context) {
             return when {
                 hasPackageExtension(name) -> name
                 isApkMime(mimeType) -> "${name.substringBeforeLast('.', name)}.apk"
+                mimeType == XAPK_MIME_TYPE || mimeType == "application/xapk" ->
+                    "${name.substringBeforeLast('.', name)}.xapk"
                 else -> name
             }
         }
@@ -753,6 +759,7 @@ class DownloadManagerHelper private constructor(context: Context) {
         fun sanitizeFileName(raw: String): String {
             val cleaned = raw
                 .substringAfterLast('/')
+                .substringBefore('?')
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .trim('.')
             return if (cleaned.isBlank()) {
@@ -763,38 +770,27 @@ class DownloadManagerHelper private constructor(context: Context) {
         }
 
         fun hasPackageExtension(fileName: String): Boolean {
-            val lower = fileName.lowercase(Locale.US)
-            return lower.endsWith(".apk") || lower.endsWith(".xapk") || lower.endsWith(".obb")
+            return UrlClassifier.hasPackageExtension(fileName)
         }
 
         fun isPackageMime(mime: String?): Boolean {
-            return isApkMime(mime) || mime == "application/vnd.android.xapk"
+            return UrlClassifier.isPackageMime(mime)
         }
 
         fun isApkMime(mime: String?): Boolean {
-            return mime == "application/vnd.android.package-archive" ||
-                mime == "application/x-android-package-archive"
+            return UrlClassifier.isApkMime(mime)
         }
 
         fun isBinaryDownloadMime(mime: String?): Boolean {
-            return mime == "application/octet-stream" ||
-                mime == "binary/octet-stream" ||
-                mime == "application/zip" ||
-                mime == "application/x-zip-compressed"
+            return UrlClassifier.isBinaryDownloadMime(mime)
         }
 
         fun isHtmlMime(mime: String?): Boolean {
-            return mime == "text/html" ||
-                mime == "application/xhtml+xml" ||
-                mime == "text/plain"
+            return UrlClassifier.isHtmlMime(mime)
         }
 
         fun isWebPageExtension(fileName: String): Boolean {
-            val lower = fileName.lowercase(Locale.US)
-            return lower.endsWith(".html") ||
-                lower.endsWith(".htm") ||
-                lower.endsWith(".php") ||
-                lower.endsWith(".aspx")
+            return UrlClassifier.isWebPageExtension(fileName)
         }
     }
 }
