@@ -47,6 +47,8 @@ class ExampleUnitTest {
     @Test
     fun `test 3 download hosting pages classify as DOWNLOAD_HOSTING_PAGE and never ADVERTISEMENT`() {
         val mediafirePage = UrlClassifier.classify("https://www.mediafire.com/file/abc123/SpaceRunner.apk/file")
+        val mediafireLandingWithApkExt = UrlClassifier.classify("https://www.mediafire.com/file/abc123/SpaceRunner.apk")
+        val mediafireDirectCdn = UrlClassifier.classify("https://download1584.mediafire.com/abc123/SpaceRunner.apk")
         val pixeldrainPage = UrlClassifier.classify("https://pixeldrain.com/u/xyz987")
         val githubRelease = UrlClassifier.classify("https://github.com/cosmo/game/releases/tag/v1.2")
         val downloadButtonHint = UrlClassifier.classify(
@@ -68,6 +70,9 @@ class ExampleUnitTest {
         val storeDownloadRoute = UrlClassifier.classify("https://cosmo-game.pages.dev/download/132")
 
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, mediafirePage.category)
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, mediafireLandingWithApkExt.category)
+        assertTrue(mediafireLandingWithApkExt.shouldProbeHeaders)
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, mediafireDirectCdn.category)
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, pixeldrainPage.category)
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, githubRelease.category)
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, downloadButtonHint.category)
@@ -75,6 +80,50 @@ class ExampleUnitTest {
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, storeDownloadRoute.category)
         assertTrue(storeDownloadRoute.shouldProbeHeaders)
         assertFalse(UrlClassifier.isDesignatedAdUrl("https://www.mediafire.com/file/abc123/SpaceRunner.apk/file"))
+
+        // Routing behavior verification: Store WebView vs Full-page Browser vs Floating Ad Browser
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FLOATING_AD_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = UrlClassifier.classify("https://doubleclick.net/promo"),
+                targetUrl = "https://doubleclick.net/promo",
+                restrictToTrustedStoreDomain = true
+            )
+        )
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FULL_PAGE_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = mediafirePage,
+                targetUrl = "https://www.mediafire.com/file/abc123/SpaceRunner.apk/file",
+                restrictToTrustedStoreDomain = true
+            )
+        )
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.IN_WEBVIEW,
+            CosmoWebViewHelper.decideRoute(
+                classification = mediafirePage,
+                targetUrl = "https://www.mediafire.com/file/abc123/SpaceRunner.apk/file",
+                restrictToTrustedStoreDomain = false
+            )
+        )
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.NATIVE_DOWNLOAD,
+            CosmoWebViewHelper.decideRoute(
+                classification = mediafireDirectCdn,
+                targetUrl = "https://download1584.mediafire.com/abc123/SpaceRunner.apk",
+                restrictToTrustedStoreDomain = false
+            )
+        )
+        // Unidentified external popup probes headers safely and never falls back to floating ad browser
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.IN_WEBVIEW,
+            CosmoWebViewHelper.decideRoute(
+                classification = UrlClassifier.classify("https://example.org/help", mimeType = "text/html"),
+                targetUrl = "https://example.org/help",
+                restrictToTrustedStoreDomain = false,
+                afterHeaderProbe = true
+            )
+        )
     }
 
     // Test Case 4: Direct APK/XAPK/OBB download links -> Native Download Engine (Priority 1 > Hosting & Ads)

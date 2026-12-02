@@ -348,7 +348,9 @@ class SettingsActivity : AppCompatActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    navigateToStore()
+                    if (isTaskRoot) {
+                        navigateToStore()
+                    }
                     finish()
                 }
             }

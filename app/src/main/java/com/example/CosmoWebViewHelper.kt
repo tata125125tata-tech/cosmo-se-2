@@ -27,8 +27,8 @@ object CosmoWebViewHelper {
     const val STORE_URL = UrlClassifier.STORE_URL
     const val TRUSTED_STORE_HOST = UrlClassifier.TRUSTED_STORE_HOST
 
-    private val probeExecutor = Executors.newCachedThreadPool()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val probeExecutor by lazy { Executors.newCachedThreadPool() }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     data class DownloadRequestPayload(
         val url: String,
@@ -39,6 +39,58 @@ object CosmoWebViewHelper {
         val gameName: String? = null,
         val gameIconUrl: String? = null
     )
+
+    enum class RouteAction {
+        BLOCK_INSECURE,
+        NATIVE_DOWNLOAD,
+        PROBE_HEADERS,
+        FULL_PAGE_BROWSER,
+        FLOATING_AD_BROWSER,
+        IN_WEBVIEW,
+        EXTERNAL_PROMPT
+    }
+
+    fun decideRoute(
+        classification: UrlClassifier.ClassificationResult,
+        targetUrl: String,
+        restrictToTrustedStoreDomain: Boolean,
+        isPopupWindow: Boolean = false,
+        afterHeaderProbe: Boolean = false,
+        fallbackAsHostingPage: Boolean = false
+    ): RouteAction {
+        return when (classification.category) {
+            UrlClassifier.Category.BLOCKED_INSECURE -> RouteAction.BLOCK_INSECURE
+            UrlClassifier.Category.DIRECT_DOWNLOAD -> RouteAction.NATIVE_DOWNLOAD
+            UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE -> {
+                if (!afterHeaderProbe && classification.shouldProbeHeaders) {
+                    RouteAction.PROBE_HEADERS
+                } else if (restrictToTrustedStoreDomain) {
+                    RouteAction.FULL_PAGE_BROWSER
+                } else {
+                    RouteAction.IN_WEBVIEW
+                }
+            }
+            UrlClassifier.Category.ADVERTISEMENT -> RouteAction.FLOATING_AD_BROWSER
+            UrlClassifier.Category.NORMAL_NAVIGATION -> {
+                if (afterHeaderProbe && fallbackAsHostingPage) {
+                    return if (restrictToTrustedStoreDomain) {
+                        RouteAction.FULL_PAGE_BROWSER
+                    } else {
+                        RouteAction.IN_WEBVIEW
+                    }
+                }
+                val host = runCatching { URI(targetUrl).host }.getOrNull()
+                val isTrusted = isTrustedStoreHost(host)
+                if (!afterHeaderProbe && !isTrusted && isPopupWindow) {
+                    RouteAction.PROBE_HEADERS
+                } else if (isTrusted || !restrictToTrustedStoreDomain) {
+                    RouteAction.IN_WEBVIEW
+                } else {
+                    RouteAction.EXTERNAL_PROMPT
+                }
+            }
+        }
+    }
 
     interface Callbacks {
         fun onProgressChanged(progress: Int)
@@ -117,7 +169,7 @@ object CosmoWebViewHelper {
                             dispatched = true
                             handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
                         }
-                        tempWebView.destroy()
+                        view.post { tempWebView.destroy() }
                         return true
                     }
 
@@ -127,7 +179,7 @@ object CosmoWebViewHelper {
                             handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
                         }
                         tempWebView.stopLoading()
-                        tempWebView.destroy()
+                        view.post { tempWebView.destroy() }
                     }
                 }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
@@ -162,7 +214,7 @@ object CosmoWebViewHelper {
                         url = targetUrl,
                         userAgent = ua,
                         contentDisposition = null,
-                        mimeType = guessMimeForFormat(classification.packageFormat),
+                        mimeType = null,
                         cookies = cookies,
                         callbacks = callbacks
                     )
@@ -341,7 +393,7 @@ object CosmoWebViewHelper {
                 url = url,
                 userAgent = ua,
                 contentDisposition = null,
-                mimeType = guessMimeForFormat(classification.packageFormat),
+                mimeType = null,
                 cookies = cookies,
                 callbacks = callbacks
             )
@@ -437,77 +489,44 @@ object CosmoWebViewHelper {
     ) {
         val ua = webView?.settings?.userAgentString.orEmpty()
         val cookies = CookieManager.getInstance().getCookie(targetUrl)
+        val fallbackAsHosting = classification.category == UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE
 
-        when (classification.category) {
-            UrlClassifier.Category.BLOCKED_INSECURE -> {
-                callbacks.onBlockedInsecureUrl(targetUrl)
-            }
-            UrlClassifier.Category.DIRECT_DOWNLOAD -> {
+        when (
+            decideRoute(
+                classification = classification,
+                targetUrl = targetUrl,
+                restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                isPopupWindow = isPopupWindow
+            )
+        ) {
+            RouteAction.BLOCK_INSECURE -> callbacks.onBlockedInsecureUrl(targetUrl)
+            RouteAction.NATIVE_DOWNLOAD -> {
                 extractMetadataAndDispatchDownload(
                     webView = webView,
                     url = targetUrl,
                     userAgent = ua,
                     contentDisposition = null,
-                    mimeType = guessMimeForFormat(classification.packageFormat),
+                    mimeType = null,
                     cookies = cookies,
                     callbacks = callbacks
                 )
             }
-            UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE -> {
-                if (classification.shouldProbeHeaders) {
-                    probeRemoteUrlAndRoute(
-                        webView = webView,
-                        originalUrl = targetUrl,
-                        userAgent = ua,
-                        cookies = cookies,
-                        anchorHint = anchorHint,
-                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
-                        fallbackAsHostingPage = true,
-                        callbacks = callbacks
-                    )
-                } else {
-                    dispatchHostingPage(webView, targetUrl, restrictToTrustedStoreDomain, callbacks)
-                }
+            RouteAction.PROBE_HEADERS -> {
+                probeRemoteUrlAndRoute(
+                    webView = webView,
+                    originalUrl = targetUrl,
+                    userAgent = ua,
+                    cookies = cookies,
+                    anchorHint = anchorHint,
+                    restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                    fallbackAsHostingPage = fallbackAsHosting,
+                    callbacks = callbacks
+                )
             }
-            UrlClassifier.Category.ADVERTISEMENT -> {
-                callbacks.onAdvertisementRequested(targetUrl)
-            }
-            UrlClassifier.Category.NORMAL_NAVIGATION -> {
-                val host = runCatching { URI(targetUrl).host }.getOrNull()
-                val isTrusted = isTrustedStoreHost(host)
-
-                if (!isTrusted && isPopupWindow) {
-                    // External popup without reliable classification: inspect headers safely;
-                    // fallback stays normal navigation (never blindly launched as an ad).
-                    probeRemoteUrlAndRoute(
-                        webView = webView,
-                        originalUrl = targetUrl,
-                        userAgent = ua,
-                        cookies = cookies,
-                        anchorHint = anchorHint,
-                        restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
-                        fallbackAsHostingPage = false,
-                        callbacks = callbacks
-                    )
-                } else if (isTrusted || !restrictToTrustedStoreDomain) {
-                    webView?.loadUrl(targetUrl)
-                } else {
-                    callbacks.onExternalNavigationRequested(targetUrl)
-                }
-            }
-        }
-    }
-
-    private fun dispatchHostingPage(
-        webView: WebView?,
-        url: String,
-        restrictToTrustedStoreDomain: Boolean,
-        callbacks: Callbacks
-    ) {
-        if (restrictToTrustedStoreDomain) {
-            callbacks.onDownloadHostingPageRequested(url)
-        } else {
-            webView?.loadUrl(url)
+            RouteAction.FULL_PAGE_BROWSER -> callbacks.onDownloadHostingPageRequested(targetUrl)
+            RouteAction.FLOATING_AD_BROWSER -> callbacks.onAdvertisementRequested(targetUrl)
+            RouteAction.IN_WEBVIEW -> webView?.loadUrl(targetUrl)
+            RouteAction.EXTERNAL_PROMPT -> callbacks.onExternalNavigationRequested(targetUrl)
         }
     }
 
@@ -530,13 +549,19 @@ object CosmoWebViewHelper {
                 contentDisposition = probe.contentDisposition,
                 anchorHint = anchorHint
             )
+            val action = decideRoute(
+                classification = finalClassification,
+                targetUrl = effectiveUrl,
+                restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                isPopupWindow = false,
+                afterHeaderProbe = true,
+                fallbackAsHostingPage = fallbackAsHostingPage
+            )
 
             mainHandler.post {
-                when (finalClassification.category) {
-                    UrlClassifier.Category.BLOCKED_INSECURE -> {
-                        callbacks.onBlockedInsecureUrl(originalUrl)
-                    }
-                    UrlClassifier.Category.DIRECT_DOWNLOAD -> {
+                when (action) {
+                    RouteAction.BLOCK_INSECURE -> callbacks.onBlockedInsecureUrl(originalUrl)
+                    RouteAction.NATIVE_DOWNLOAD -> {
                         extractMetadataAndDispatchDownload(
                             webView = webView,
                             url = originalUrl,
@@ -547,25 +572,11 @@ object CosmoWebViewHelper {
                             callbacks = callbacks
                         )
                     }
-                    UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE -> {
-                        dispatchHostingPage(webView, originalUrl, restrictToTrustedStoreDomain, callbacks)
-                    }
-                    UrlClassifier.Category.ADVERTISEMENT -> {
-                        callbacks.onAdvertisementRequested(originalUrl)
-                    }
-                    UrlClassifier.Category.NORMAL_NAVIGATION -> {
-                        if (fallbackAsHostingPage) {
-                            dispatchHostingPage(webView, originalUrl, restrictToTrustedStoreDomain, callbacks)
-                        } else {
-                            val host = runCatching { URI(effectiveUrl).host }.getOrNull()
-                            val isTrusted = isTrustedStoreHost(host)
-                            if (isTrusted || !restrictToTrustedStoreDomain) {
-                                webView?.loadUrl(originalUrl)
-                            } else {
-                                callbacks.onExternalNavigationRequested(originalUrl)
-                            }
-                        }
-                    }
+                    RouteAction.PROBE_HEADERS,
+                    RouteAction.FULL_PAGE_BROWSER -> callbacks.onDownloadHostingPageRequested(originalUrl)
+                    RouteAction.FLOATING_AD_BROWSER -> callbacks.onAdvertisementRequested(originalUrl)
+                    RouteAction.IN_WEBVIEW -> webView?.loadUrl(originalUrl)
+                    RouteAction.EXTERNAL_PROMPT -> callbacks.onExternalNavigationRequested(originalUrl)
                 }
             }
         }

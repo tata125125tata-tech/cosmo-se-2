@@ -92,7 +92,8 @@ class DownloadManagerHelper private constructor(context: Context) {
             return@withContext EnqueueResult.HostingPage(url)
         }
 
-        if (isPackageMime(normalizedMime) || hasPackageExtension(initialGuess)) {
+        val hasServerConfirmation = !normalizedMime.isNullOrBlank() || !contentDisposition.isNullOrBlank()
+        if (hasServerConfirmation && (isPackageMime(normalizedMime) || hasPackageExtension(initialGuess))) {
             val resolvedName = ensurePackageExtensionIfNeeded(initialGuess, normalizedMime)
             return@withContext enqueueDownload(
                 url = url,
@@ -106,10 +107,10 @@ class DownloadManagerHelper private constructor(context: Context) {
             )
         }
 
-        // Ambiguous link (redirect or signed URL without extension): probe headers safely
+        // Probe headers for pre-navigation clicks, redirects, and signed URLs so HTML pages are never saved as APKs
         val probe = probeRemoteHeaders(url, userAgent, cookies)
         if (probe.isHtmlPage) {
-            return@withContext EnqueueResult.HostingPage(url)
+            return@withContext EnqueueResult.HostingPage(probe.finalUrl ?: url)
         }
 
         val effectiveMime = probe.contentType ?: normalizedMime

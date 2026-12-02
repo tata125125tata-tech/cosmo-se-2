@@ -176,6 +176,7 @@ object UrlClassifier {
         val isTrustedStore = isTrustedStoreHost(host)
         val hasDownloadContext = anchorHint?.hasDownloadContext() == true
         val isKnownHosting = isKnownHostingDomain(host, path)
+        val isDirectSubdomain = isDirectDownloadSubdomain(host)
         val isDownloadRoute = isKnownDownloadRoute(path)
         val isCdnHost = isCdnHost(host)
 
@@ -235,7 +236,14 @@ object UrlClassifier {
             )
         }
 
-        if (pathFileName != null && hasPackageExtension(pathFileName)) {
+        val responseDisposition = queryParams["response-content-disposition"]?.lowercase(Locale.US).orEmpty()
+        val isKnownHostingLandingPage = isKnownHosting &&
+            !isDirectSubdomain &&
+            !responseDisposition.contains("attachment") &&
+            normalizedMime == null &&
+            contentDisposition == null
+
+        if (!isKnownHostingLandingPage && pathFileName != null && hasPackageExtension(pathFileName)) {
             return ClassificationResult(
                 category = Category.DIRECT_DOWNLOAD,
                 packageFormat = DownloadFormat.detect(pathFileName, normalizedMime),
@@ -245,7 +253,7 @@ object UrlClassifier {
             )
         }
 
-        if (queryFileName != null && hasPackageExtension(queryFileName)) {
+        if (!isKnownHostingLandingPage && queryFileName != null && hasPackageExtension(queryFileName)) {
             return ClassificationResult(
                 category = Category.DIRECT_DOWNLOAD,
                 packageFormat = DownloadFormat.detect(queryFileName, normalizedMime),
@@ -255,7 +263,6 @@ object UrlClassifier {
             )
         }
 
-        val responseDisposition = queryParams["response-content-disposition"]?.lowercase(Locale.US).orEmpty()
         if (responseDisposition.contains("attachment")) {
             return ClassificationResult(
                 category = Category.DIRECT_DOWNLOAD,
@@ -287,10 +294,12 @@ object UrlClassifier {
         val isStoreDownloadRedirect = isTrustedStore && isDownloadRoute
 
         if (isExternalDownloadFlow || isStoreDownloadRedirect) {
+            val endsWithPackageExt = (pathFileName != null && hasPackageExtension(pathFileName)) ||
+                (queryFileName != null && hasPackageExtension(queryFileName))
             return ClassificationResult(
                 category = Category.DOWNLOAD_HOSTING_PAGE,
                 suggestedFileName = dispositionFileName ?: queryFileName ?: pathFileName,
-                shouldProbeHeaders = !isKnownHosting || isCdnHost || hasSignedParam || isStoreDownloadRedirect,
+                shouldProbeHeaders = !isKnownHosting || endsWithPackageExt || isCdnHost || hasSignedParam || isStoreDownloadRedirect,
                 reason = when {
                     isKnownHosting -> "Designated download hosting domain ($host)"
                     hasDownloadContext -> "Download button navigation context"
@@ -421,12 +430,18 @@ object UrlClassifier {
         return host == "github.com" && (path.contains("/releases") || path.contains("/archive/"))
     }
 
-    private fun isCdnHost(host: String): Boolean {
+    private fun isDirectDownloadSubdomain(host: String): Boolean {
+        val firstLabel = host.substringBefore('.')
         return KNOWN_CDN_HOST_MARKERS.any { host.contains(it) } ||
-            host.startsWith("cdn.") ||
-            host.startsWith("dl.") ||
-            host.startsWith("download.") ||
-            host.startsWith("files.")
+            firstLabel == "dl" ||
+            firstLabel == "cdn" ||
+            firstLabel == "files" ||
+            firstLabel == "storage" ||
+            firstLabel.startsWith("download")
+    }
+
+    private fun isCdnHost(host: String): Boolean {
+        return isDirectDownloadSubdomain(host)
     }
 
     private fun isKnownDownloadRoute(path: String): Boolean {

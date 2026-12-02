@@ -105,7 +105,9 @@ class WebViewActivity : AppCompatActivity() {
             if (binding.browserWebView.canGoBack()) {
                 binding.browserWebView.goBack()
             } else {
-                navigateToStore()
+                if (isTaskRoot) {
+                    navigateToStore()
+                }
                 finish()
             }
         }
@@ -320,7 +322,9 @@ class WebViewActivity : AppCompatActivity() {
                     if (binding.browserWebView.canGoBack()) {
                         binding.browserWebView.goBack()
                     } else {
-                        navigateToStore()
+                        if (isTaskRoot) {
+                            navigateToStore()
+                        }
                         finish()
                     }
                 }
