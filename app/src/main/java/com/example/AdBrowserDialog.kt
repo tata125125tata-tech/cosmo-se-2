@@ -68,7 +68,7 @@ class AdBrowserDialog : DialogFragment() {
         }
 
         if (CosmoWebViewHelper.isSafeHttpsUrl(initialUrl)) {
-            binding.adUrlText.text = initialUrl
+            binding.adTitleText.text = getString(R.string.ad_browser_title)
             binding.adWebView.loadUrl(initialUrl)
         } else {
             binding.adErrorText.text = getString(R.string.blocked_insecure_url)
@@ -120,8 +120,11 @@ class AdBrowserDialog : DialogFragment() {
             javaScriptEnabled = true
             domStorageEnabled = true
             loadsImagesAutomatically = true
+            blockNetworkImage = false
+            blockNetworkLoads = false
             useWideViewPort = true
             loadWithOverviewMode = true
+            setSupportMultipleWindows(false)
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
@@ -148,8 +151,12 @@ class AdBrowserDialog : DialogFragment() {
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 val b = _binding ?: return
-                if (!title.isNullOrBlank()) {
-                    b.adTitleText.text = title
+                val clean = title?.trim().orEmpty()
+                if (clean.isNotBlank() &&
+                    !clean.startsWith("http://", ignoreCase = true) &&
+                    !clean.startsWith("https://", ignoreCase = true)
+                ) {
+                    b.adTitleText.text = clean
                 }
             }
         }
@@ -174,9 +181,6 @@ class AdBrowserDialog : DialogFragment() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val b = _binding ?: return
                 b.adErrorLayout.visibility = View.GONE
-                if (!url.isNullOrBlank()) {
-                    b.adUrlText.text = url
-                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {

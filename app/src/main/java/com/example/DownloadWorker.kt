@@ -11,9 +11,11 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -70,198 +72,227 @@ class DownloadWorker(
         repository.update(currentItem)
         promoteForeground(currentItem)
 
-        var conn: HttpURLConnection? = null
-        try {
-            var currentUrl = item.url
-            var redirects = 0
-            while (true) {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    if (!item.userAgent.isNullOrBlank()) setRequestProperty("User-Agent", item.userAgent)
-                    if (!item.cookies.isNullOrBlank()) setRequestProperty("Cookie", item.cookies)
-                    if (existingBytes > 0L) {
-                        setRequestProperty("Range", "bytes=$existingBytes-")
-                    }
-                }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (loc.isNullOrBlank() || redirects >= 6) {
-                        throw IllegalStateException("Invalid or too many HTTP redirects ($code).")
-                    }
-                    val nextUrl = URL(URL(currentUrl), loc).toString()
-                    if (!DownloadManagerHelper.isValidHttpsDownloadUrl(nextUrl)) {
-                        throw SecurityException("Blocked redirect to non-HTTPS destination.")
-                    }
-                    currentUrl = nextUrl
-                    redirects++
-                    continue
-                }
-                break
-            }
-
-            val responseCode = conn!!.responseCode
-            val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
-            if (DownloadManagerHelper.isHtmlMime(contentType)) {
-                throw IllegalStateException("Server returned an HTML web page instead of a binary package.")
-            }
-
-            // If server returned 416 Range Not Satisfiable, restart cleanly
-            if (responseCode == 416) {
-                partFile.delete()
-                existingBytes = 0L
-                conn.disconnect()
-                return@withContext Result.retry()
-            }
-
-            if (responseCode != HttpURLConnection.HTTP_OK && responseCode != HttpURLConnection.HTTP_PARTIAL) {
-                throw IllegalStateException("Server returned HTTP $responseCode.")
-            }
-
-            val isResumed = responseCode == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
-            if (!isResumed && existingBytes > 0L) {
-                // Server ignored Range header and sent full 200 OK; start from 0
-                existingBytes = 0L
-            }
-
-            val acceptRanges = conn.getHeaderField("Accept-Ranges")?.lowercase(Locale.US)
-            val supportsRange = isResumed || acceptRanges == "bytes"
-
-            val contentLength = conn.contentLengthLongCompat()
-            val totalBytes = when {
-                isResumed && contentLength > 0L -> existingBytes + contentLength
-                contentLength > 0L -> contentLength
-                else -> currentItem.bytesTotal
-            }
-
-            currentItem = currentItem.copy(
-                bytesDownloaded = existingBytes,
-                bytesTotal = totalBytes,
-                supportsRangeResume = supportsRange,
-                progressPercent = computePercent(existingBytes, totalBytes)
-            )
-            repository.update(currentItem)
-            promoteForeground(currentItem)
-
-            val inputStream: InputStream = conn.inputStream
-            FileOutputStream(partFile, isResumed).use { output ->
-                val buffer = ByteArray(32 * 1024)
-                var downloaded = existingBytes
-                var lastUpdateMs = System.currentTimeMillis()
-
+        var attempt = 0
+        val maxAttempts = 3
+        while (attempt < maxAttempts) {
+            attempt++
+            existingBytes = if (partFile.exists() && partFile.isFile) partFile.length() else 0L
+            var conn: HttpURLConnection? = null
+            try {
+                var currentUrl = item.url
+                var redirects = 0
                 while (true) {
-                    if (isStopped) {
-                        output.flush()
-                        val latest = repository.getById(downloadId)
-                        if (latest != null && latest.status != DownloadStatus.CANCELLED) {
-                            repository.update(
-                                latest.copy(
-                                    status = DownloadStatus.PAUSED,
-                                    bytesDownloaded = downloaded,
-                                    bytesTotal = totalBytes,
-                                    progressPercent = computePercent(downloaded, totalBytes),
-                                    supportsRangeResume = supportsRange
-                                )
-                            )
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        if (!item.userAgent.isNullOrBlank()) setRequestProperty("User-Agent", item.userAgent)
+                        if (!item.cookies.isNullOrBlank()) setRequestProperty("Cookie", item.cookies)
+                        if (existingBytes > 0L) {
+                            setRequestProperty("Range", "bytes=$existingBytes-")
                         }
-                        return@withContext Result.success()
                     }
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (loc.isNullOrBlank() || redirects >= 6) {
+                            throw IllegalStateException("Invalid or too many HTTP redirects ($code).")
+                        }
+                        val nextUrl = URL(URL(currentUrl), loc).toString()
+                        if (!DownloadManagerHelper.isValidHttpsDownloadUrl(nextUrl)) {
+                            throw SecurityException("Blocked redirect to non-HTTPS destination.")
+                        }
+                        currentUrl = nextUrl
+                        redirects++
+                        continue
+                    }
+                    break
+                }
 
-                    val read = inputStream.read(buffer)
-                    if (read == -1) break
-                    output.write(buffer, 0, read)
-                    downloaded += read
+                val responseCode = conn!!.responseCode
+                val contentType = conn.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+                if (DownloadManagerHelper.isHtmlMime(contentType)) {
+                    throw IllegalStateException("Server returned an HTML web page instead of a binary package.")
+                }
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpdateMs >= 450L) {
-                        lastUpdateMs = now
-                        val pct = computePercent(downloaded, totalBytes)
-                        currentItem = currentItem.copy(
-                            bytesDownloaded = downloaded,
-                            bytesTotal = totalBytes,
-                            progressPercent = pct,
-                            supportsRangeResume = supportsRange
+                // If server returned 416 Range Not Satisfiable, restart cleanly
+                if (responseCode == 416) {
+                    partFile.delete()
+                    existingBytes = 0L
+                    conn.disconnect()
+                    return@withContext Result.retry()
+                }
+
+                if (responseCode != HttpURLConnection.HTTP_OK && responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                    throw IllegalStateException("Server returned HTTP $responseCode.")
+                }
+
+                val isResumed = responseCode == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
+                if (!isResumed && existingBytes > 0L) {
+                    // Server ignored Range header and sent full 200 OK; start from 0
+                    existingBytes = 0L
+                }
+
+                val acceptRanges = conn.getHeaderField("Accept-Ranges")?.lowercase(Locale.US)
+                val supportsRange = isResumed || acceptRanges == "bytes"
+
+                val contentLength = conn.contentLengthLongCompat()
+                val totalBytes = when {
+                    isResumed && contentLength > 0L -> existingBytes + contentLength
+                    contentLength > 0L -> contentLength
+                    else -> currentItem.bytesTotal
+                }
+
+                currentItem = currentItem.copy(
+                    bytesDownloaded = existingBytes,
+                    bytesTotal = totalBytes,
+                    supportsRangeResume = supportsRange,
+                    progressPercent = computePercent(existingBytes, totalBytes)
+                )
+                repository.update(currentItem)
+                promoteForeground(currentItem)
+
+                val inputStream: InputStream = conn.inputStream
+                FileOutputStream(partFile, isResumed).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var downloaded = existingBytes
+                    var lastUpdateMs = System.currentTimeMillis()
+
+                    while (true) {
+                        if (isStopped) {
+                            output.flush()
+                            val latest = repository.getById(downloadId)
+                            if (latest != null && latest.status != DownloadStatus.CANCELLED) {
+                                repository.update(
+                                    latest.copy(
+                                        status = DownloadStatus.PAUSED,
+                                        bytesDownloaded = downloaded,
+                                        bytesTotal = totalBytes,
+                                        progressPercent = computePercent(downloaded, totalBytes),
+                                        supportsRangeResume = supportsRange
+                                    )
+                                )
+                            }
+                            return@withContext Result.success()
+                        }
+
+                        val read = inputStream.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastUpdateMs >= 450L) {
+                            lastUpdateMs = now
+                            val pct = computePercent(downloaded, totalBytes)
+                            currentItem = currentItem.copy(
+                                bytesDownloaded = downloaded,
+                                bytesTotal = totalBytes,
+                                progressPercent = pct,
+                                supportsRangeResume = supportsRange
+                            )
+                            repository.update(currentItem)
+                            promoteForeground(currentItem)
+                        }
+                    }
+                    output.flush()
+                    existingBytes = downloaded
+                }
+
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                val finalBytes = targetFile.length()
+                val validation = InstallHelper.validatePackageFile(
+                    applicationContext,
+                    targetFile.absolutePath,
+                    currentItem.format
+                )
+                val isVerified = validation is InstallHelper.ApkValidationResult.Valid
+                val resolvedPkg = (validation as? InstallHelper.ApkValidationResult.Valid)?.packageName
+                val resolvedLabel = (validation as? InstallHelper.ApkValidationResult.Valid)?.appLabel
+
+                val completed = currentItem.copy(
+                    status = DownloadStatus.SUCCESSFUL,
+                    bytesDownloaded = finalBytes,
+                    bytesTotal = finalBytes,
+                    progressPercent = 100,
+                    localFilePath = targetFile.absolutePath,
+                    partFilePath = null,
+                    isVerifiedPackage = isVerified,
+                    resolvedPackageName = resolvedPkg,
+                    resolvedAppLabel = resolvedLabel,
+                    reasonMessage = if (!isVerified && currentItem.format != DownloadFormat.OBB) {
+                        (validation as? InstallHelper.ApkValidationResult.Invalid)?.reason
+                    } else null
+                )
+                repository.update(completed)
+                DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
+                DownloadNotificationHelper.showCompleted(applicationContext, completed)
+                return@withContext Result.success()
+            } catch (ce: CancellationException) {
+                val latest = repository.getById(downloadId)
+                if (latest != null && latest.status != DownloadStatus.CANCELLED) {
+                    val partLen = if (partFile.exists()) partFile.length() else latest.bytesDownloaded
+                    repository.update(
+                        latest.copy(
+                            status = DownloadStatus.PAUSED,
+                            bytesDownloaded = partLen,
+                            progressPercent = computePercent(partLen, latest.bytesTotal)
                         )
-                        repository.update(currentItem)
-                        promoteForeground(currentItem)
+                    )
+                }
+                DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
+                return@withContext Result.success()
+            } catch (ioe: IOException) {
+                if (attempt < maxAttempts && !isStopped) {
+                    val latest = repository.getById(downloadId)
+                    if (latest != null && latest.status != DownloadStatus.CANCELLED && latest.status != DownloadStatus.PAUSED) {
+                        delay(1500L)
+                        continue
                     }
                 }
-                output.flush()
-                existingBytes = downloaded
-            }
-
-            if (targetFile.exists()) {
-                targetFile.delete()
-            }
-            if (!partFile.renameTo(targetFile)) {
-                partFile.copyTo(targetFile, overwrite = true)
-                partFile.delete()
-            }
-
-            val finalBytes = targetFile.length()
-            val validation = InstallHelper.validatePackageFile(
-                applicationContext,
-                targetFile.absolutePath,
-                currentItem.format
-            )
-            val isVerified = validation is InstallHelper.ApkValidationResult.Valid
-            val resolvedPkg = (validation as? InstallHelper.ApkValidationResult.Valid)?.packageName
-            val resolvedLabel = (validation as? InstallHelper.ApkValidationResult.Valid)?.appLabel
-
-            val completed = currentItem.copy(
-                status = DownloadStatus.SUCCESSFUL,
-                bytesDownloaded = finalBytes,
-                bytesTotal = finalBytes,
-                progressPercent = 100,
-                localFilePath = targetFile.absolutePath,
-                partFilePath = null,
-                isVerifiedPackage = isVerified,
-                resolvedPackageName = resolvedPkg,
-                resolvedAppLabel = resolvedLabel,
-                reasonMessage = if (!isVerified && currentItem.format != DownloadFormat.OBB) {
-                    (validation as? InstallHelper.ApkValidationResult.Invalid)?.reason
-                } else null
-            )
-            repository.update(completed)
-            DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
-            DownloadNotificationHelper.showCompleted(applicationContext, completed)
-            Result.success()
-        } catch (ce: CancellationException) {
-            val latest = repository.getById(downloadId)
-            if (latest != null && latest.status != DownloadStatus.CANCELLED) {
-                val partLen = if (partFile.exists()) partFile.length() else latest.bytesDownloaded
-                repository.update(
-                    latest.copy(
-                        status = DownloadStatus.PAUSED,
+                val latest = repository.getById(downloadId)
+                if (latest != null && latest.status != DownloadStatus.CANCELLED && latest.status != DownloadStatus.PAUSED) {
+                    val partLen = if (partFile.exists()) partFile.length() else latest.bytesDownloaded
+                    val failed = latest.copy(
+                        status = DownloadStatus.FAILED,
                         bytesDownloaded = partLen,
-                        progressPercent = computePercent(partLen, latest.bytesTotal)
+                        progressPercent = computePercent(partLen, latest.bytesTotal),
+                        reasonMessage = ioe.localizedMessage ?: "Download interrupted."
                     )
-                )
+                    repository.update(failed)
+                    DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
+                    DownloadNotificationHelper.showFailed(applicationContext, failed)
+                }
+                return@withContext Result.failure()
+            } catch (e: Exception) {
+                val latest = repository.getById(downloadId)
+                if (latest != null && latest.status != DownloadStatus.CANCELLED && latest.status != DownloadStatus.PAUSED) {
+                    val partLen = if (partFile.exists()) partFile.length() else latest.bytesDownloaded
+                    val failed = latest.copy(
+                        status = DownloadStatus.FAILED,
+                        bytesDownloaded = partLen,
+                        progressPercent = computePercent(partLen, latest.bytesTotal),
+                        reasonMessage = e.localizedMessage ?: "Download interrupted."
+                    )
+                    repository.update(failed)
+                    DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
+                    DownloadNotificationHelper.showFailed(applicationContext, failed)
+                }
+                return@withContext Result.failure()
+            } finally {
+                conn?.disconnect()
             }
-            DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
-            Result.success()
-        } catch (e: Exception) {
-            val latest = repository.getById(downloadId)
-            if (latest != null && latest.status != DownloadStatus.CANCELLED && latest.status != DownloadStatus.PAUSED) {
-                val partLen = if (partFile.exists()) partFile.length() else latest.bytesDownloaded
-                val failed = latest.copy(
-                    status = DownloadStatus.FAILED,
-                    bytesDownloaded = partLen,
-                    progressPercent = computePercent(partLen, latest.bytesTotal),
-                    reasonMessage = e.localizedMessage ?: "Download interrupted."
-                )
-                repository.update(failed)
-                DownloadNotificationHelper.cancelNotification(applicationContext, downloadId)
-                DownloadNotificationHelper.showFailed(applicationContext, failed)
-            }
-            Result.failure()
-        } finally {
-            conn?.disconnect()
         }
+        return@withContext Result.failure()
     }
 
     private suspend fun promoteForeground(item: DownloadItem) {

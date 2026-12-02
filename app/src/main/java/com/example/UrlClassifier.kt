@@ -28,7 +28,8 @@ object UrlClassifier {
         val hasDownloadAttribute: Boolean = false,
         val anchorText: String? = null,
         val cssHint: String? = null,
-        val rel: String? = null
+        val rel: String? = null,
+        val inAdContainer: Boolean = false
     ) {
         fun hasDownloadContext(): Boolean {
             if (hasDownloadAttribute) return true
@@ -78,7 +79,30 @@ object UrlClassifier {
         "juicyads",
         "mgid.com",
         "taboola.com",
-        "outbrain.com"
+        "outbrain.com",
+        "effectivegatecpm",
+        "highperformanceformat",
+        "profitablecpmrate",
+        "topcreativeformat",
+        "alwingulla",
+        "onclkds",
+        "realsrv",
+        "tsyndicate",
+        "a-ads",
+        "coinzilla",
+        "bitmedia",
+        "acscdn",
+        "magsrv",
+        "pemsrv",
+        "pubfuture",
+        "adnxs",
+        "criteo",
+        "pubmatic",
+        "rubiconproject",
+        "openx",
+        "adcash",
+        "bidvertiser",
+        "revcontent"
     )
 
     private val KNOWN_HOSTING_DOMAINS = listOf(
@@ -477,6 +501,9 @@ object UrlClassifier {
             lowerQuery.contains("cosmo_ad=1") ||
             lowerQuery.contains("is_ad=1")
         ) {
+            return true
+        }
+        if (anchorHint?.inAdContainer == true && anchorHint.hasDownloadContext().not()) {
             return true
         }
         val rel = anchorHint?.rel?.lowercase(Locale.US).orEmpty()

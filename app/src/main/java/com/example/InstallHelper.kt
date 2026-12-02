@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -187,16 +188,39 @@ object InstallHelper {
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(contentUri, APK_MIME_TYPE)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
 
         return try {
             context.startActivity(installIntent)
             InstallLaunchResult.Launched
-        } catch (e: ActivityNotFoundException) {
-            InstallLaunchResult.Error(
-                context.getString(R.string.install_launch_error, "No package installer found.")
-            )
+        } catch (_: ActivityNotFoundException) {
+            @Suppress("DEPRECATION")
+            val legacyIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = contentUri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            try {
+                context.startActivity(legacyIntent)
+                InstallLaunchResult.Launched
+            } catch (_: ActivityNotFoundException) {
+                InstallLaunchResult.Error(
+                    context.getString(R.string.install_launch_error, "No package installer found.")
+                )
+            } catch (e: SecurityException) {
+                InstallLaunchResult.Error(
+                    context.getString(R.string.install_launch_error, e.localizedMessage ?: "Permission denied.")
+                )
+            } catch (e: Exception) {
+                InstallLaunchResult.Error(
+                    context.getString(R.string.install_launch_error, e.localizedMessage ?: "Unknown error.")
+                )
+            }
         } catch (e: SecurityException) {
             InstallLaunchResult.Error(
                 context.getString(R.string.install_launch_error, e.localizedMessage ?: "Permission denied.")

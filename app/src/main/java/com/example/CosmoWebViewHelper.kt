@@ -93,8 +93,10 @@ object CosmoWebViewHelper {
                     RouteAction.PROBE_HEADERS
                 } else if (isTrusted || !restrictToTrustedStoreDomain) {
                     RouteAction.IN_WEBVIEW
+                } else if (isPopupWindow) {
+                    RouteAction.FLOATING_AD_BROWSER
                 } else {
-                    RouteAction.EXTERNAL_PROMPT
+                    RouteAction.FULL_PAGE_BROWSER
                 }
             }
         }
@@ -631,13 +633,20 @@ object CosmoWebViewHelper {
                     try {
                         var el = ev.target && ev.target.closest ? ev.target.closest('a, button, [role="button"]') : null;
                         if (!el) return;
+                        var inAd = !!(el.closest && el.closest(
+                            'ins, iframe, [id^="ad-"], [id^="ad_"], [id$="-ad"], [id$="_ad"], [id="ad"], [id="ads"], ' +
+                            '[class*="ad-banner" i], [class*="ad_banner" i], [class*="ad-slot" i], [class*="ad_slot" i], ' +
+                            '[class*="ad-container" i], [class*="ad_container" i], [class*="adsbox" i], [class*="sponsor" i], ' +
+                            '[data-ad], [data-ad-slot], [data-zone]'
+                        ));
                         window.__cosmoLastClick = {
                             ts: Date.now(),
                             href: el.href || '',
                             hasDownload: el.hasAttribute('download') || el.hasAttribute('data-download'),
                             text: (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().slice(0, 120),
                             css: ((typeof el.className === 'string' ? el.className : '') + ' ' + (el.id || '')).trim().slice(0, 120),
-                            rel: (el.getAttribute('rel') || '').trim()
+                            rel: (el.getAttribute('rel') || '').trim(),
+                            inAdContainer: inAd
                         };
                     } catch (e) {}
                 }, true);
@@ -714,6 +723,8 @@ object CosmoWebViewHelper {
                     var anchorText = '';
                     var cssHint = '';
                     var rel = '';
+                    var inAdContainer = false;
+                    var adSelector = 'ins, iframe, [id^="ad-"], [id^="ad_"], [id$="-ad"], [id$="_ad"], [id="ad"], [id="ads"], [class*="ad-banner" i], [class*="ad_banner" i], [class*="ad-slot" i], [class*="ad_slot" i], [class*="ad-container" i], [class*="ad_container" i], [class*="adsbox" i], [class*="sponsor" i], [data-ad], [data-ad-slot], [data-zone]';
                     var links = document.querySelectorAll('a[href]');
                     for (var i = 0; i < links.length; i++) {
                         if (links[i].href === targetUrl) {
@@ -721,6 +732,7 @@ object CosmoWebViewHelper {
                             anchorText = (links[i].innerText || links[i].textContent || links[i].getAttribute('aria-label') || '').trim();
                             cssHint = ((typeof links[i].className === 'string' ? links[i].className : '') + ' ' + (links[i].id || '')).trim();
                             rel = (links[i].getAttribute('rel') || '').trim();
+                            inAdContainer = !!(links[i].closest && links[i].closest(adSelector));
                             break;
                         }
                     }
@@ -729,8 +741,9 @@ object CosmoWebViewHelper {
                         anchorText = window.__cosmoLastClick.text || '';
                         cssHint = window.__cosmoLastClick.css || '';
                         rel = window.__cosmoLastClick.rel || '';
+                        inAdContainer = inAdContainer || !!window.__cosmoLastClick.inAdContainer;
                     }
-                    return JSON.stringify({ hasDownload: hasDownload, text: anchorText, css: cssHint, rel: rel });
+                    return JSON.stringify({ hasDownload: hasDownload, text: anchorText, css: cssHint, rel: rel, inAdContainer: inAdContainer });
                 } catch (e) {
                     return '{}';
                 }
@@ -793,6 +806,7 @@ object CosmoWebViewHelper {
                     cookies = cookies,
                     anchorHint = anchorHint,
                     restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
+                    isPopupWindow = isPopupWindow,
                     fallbackAsHostingPage = fallbackAsHosting,
                     callbacks = callbacks
                 )
@@ -811,6 +825,7 @@ object CosmoWebViewHelper {
         cookies: String?,
         anchorHint: UrlClassifier.AnchorDownloadHint?,
         restrictToTrustedStoreDomain: Boolean,
+        isPopupWindow: Boolean,
         fallbackAsHostingPage: Boolean,
         callbacks: Callbacks
     ) {
@@ -827,7 +842,7 @@ object CosmoWebViewHelper {
                 classification = finalClassification,
                 targetUrl = effectiveUrl,
                 restrictToTrustedStoreDomain = restrictToTrustedStoreDomain,
-                isPopupWindow = false,
+                isPopupWindow = isPopupWindow,
                 afterHeaderProbe = true,
                 fallbackAsHostingPage = fallbackAsHostingPage
             )
@@ -1009,7 +1024,8 @@ object CosmoWebViewHelper {
                 hasDownloadAttribute = json.optBoolean("hasDownload", false),
                 anchorText = json.optString("text").takeIf { it.isNotBlank() },
                 cssHint = json.optString("css").takeIf { it.isNotBlank() },
-                rel = json.optString("rel").takeIf { it.isNotBlank() }
+                rel = json.optString("rel").takeIf { it.isNotBlank() },
+                inAdContainer = json.optBoolean("inAdContainer", false)
             )
         }.getOrNull()
     }

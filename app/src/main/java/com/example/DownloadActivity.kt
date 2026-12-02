@@ -34,6 +34,7 @@ class DownloadActivity : AppCompatActivity() {
     private var latestDownloads: List<DownloadItem> = emptyList()
     private var pendingInstallItem: DownloadItem? = null
     private var pendingExtractedXapk: XapkInstaller.ExtractedXapk? = null
+    private var pendingHighlightDownloadId: Long = -1L
 
     private enum class FilterTab {
         ALL, ACTIVE, COMPLETED, FAILED
@@ -85,6 +86,7 @@ class DownloadActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         downloadHelper = DownloadManagerHelper.getInstance(this)
+        pendingHighlightDownloadId = intent.getLongExtra(EXTRA_HIGHLIGHT_DOWNLOAD_ID, -1L)
 
         applyWindowInsets()
         setupRecyclerView()
@@ -92,6 +94,18 @@ class DownloadActivity : AppCompatActivity() {
         setupBottomNavigation()
         setupBackNavigation()
         observeDownloads()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val highlightId = intent.getLongExtra(EXTRA_HIGHLIGHT_DOWNLOAD_ID, -1L)
+        if (highlightId > 0L) {
+            pendingHighlightDownloadId = highlightId
+            activeFilter = FilterTab.ALL
+            binding.chipAll.isChecked = true
+            renderFilteredList()
+        }
     }
 
     override fun onResume() {
@@ -242,6 +256,17 @@ class DownloadActivity : AppCompatActivity() {
         adapter.submitList(filtered)
         binding.downloadsEmptyState.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         binding.downloadsRecyclerView.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+
+        val targetId = pendingHighlightDownloadId
+        if (targetId > 0L) {
+            val targetIndex = filtered.indexOfFirst { it.id == targetId }
+            if (targetIndex >= 0) {
+                pendingHighlightDownloadId = -1L
+                binding.downloadsRecyclerView.post {
+                    binding.downloadsRecyclerView.smoothScrollToPosition(targetIndex)
+                }
+            }
+        }
     }
 
     private fun triggerInstall(item: DownloadItem) {
@@ -319,17 +344,37 @@ class DownloadActivity : AppCompatActivity() {
                 }
                 is ObbManager.ObbInstallResult.NeedsSafFolderPermission -> {
                     pendingExtractedXapk = extracted
+                    val baseMessage = getString(
+                        R.string.install_xapk_obb_restricted,
+                        obbResult.packageName,
+                        Build.VERSION.RELEASE
+                    )
+                    val fullMessage = if (DeviceCompatibilityHelper.isMiuiOrHyperOs()) {
+                        "$baseMessage\n\n${getString(R.string.install_xapk_obb_redmi_note)}"
+                    } else {
+                        baseMessage
+                    }
                     MaterialAlertDialogBuilder(this@DownloadActivity)
                         .setTitle(R.string.settings_obb_support_title)
-                        .setMessage(
-                            getString(
-                                R.string.install_xapk_obb_restricted,
-                                obbResult.packageName,
-                                Build.VERSION.RELEASE
-                            )
-                        )
+                        .setMessage(fullMessage)
                         .setPositiveButton(R.string.action_select_obb_folder) { _, _ ->
-                            obbSafFolderLauncher.launch(ObbManager.createSafObbPickerIntent())
+                            val launched = DeviceCompatibilityHelper.launchSafFolderPicker(
+                                obbSafFolderLauncher,
+                                ObbManager.createSafObbPickerIntent()
+                            )
+                            if (!launched) {
+                                pendingExtractedXapk = null
+                                MaterialAlertDialogBuilder(this@DownloadActivity)
+                                    .setTitle(R.string.settings_obb_support_title)
+                                    .setMessage(R.string.install_saf_picker_unavailable)
+                                    .setPositiveButton(R.string.action_install_apk_only) { _, _ ->
+                                        proceedWithXapkApksOnly(extracted)
+                                    }
+                                    .setNegativeButton(R.string.action_cancel) { _, _ ->
+                                        extracted.stagingDir.deleteRecursively()
+                                    }
+                                    .show()
+                            }
                         }
                         .setNeutralButton(R.string.action_install_apk_only) { _, _ ->
                             pendingExtractedXapk = null
@@ -371,7 +416,14 @@ class DownloadActivity : AppCompatActivity() {
             is XapkInstaller.SessionStartResult.Started -> Unit
             is XapkInstaller.SessionStartResult.NeedsUnknownAppPermission -> {
                 extracted.stagingDir.deleteRecursively()
-                unknownSourcesPermissionLauncher.launch(startResult.settingsIntent)
+                if (!DeviceCompatibilityHelper.launchUnknownAppSourcesSettings(
+                        this,
+                        unknownSourcesPermissionLauncher,
+                        startResult.settingsIntent
+                    )
+                ) {
+                    showErrorDialog(getString(R.string.install_launch_error, "Unable to open install permission settings."))
+                }
             }
             is XapkInstaller.SessionStartResult.Error -> {
                 showErrorDialog(startResult.message)
@@ -385,7 +437,15 @@ class DownloadActivity : AppCompatActivity() {
             .setTitle(R.string.install_permission_title)
             .setMessage(R.string.install_permission_message)
             .setPositiveButton(R.string.action_continue) { _, _ ->
-                unknownSourcesPermissionLauncher.launch(settingsIntent)
+                if (!DeviceCompatibilityHelper.launchUnknownAppSourcesSettings(
+                        this,
+                        unknownSourcesPermissionLauncher,
+                        settingsIntent
+                    )
+                ) {
+                    pendingInstallItem = null
+                    showErrorDialog(getString(R.string.install_launch_error, "Unable to open install permission settings."))
+                }
             }
             .setNegativeButton(R.string.action_cancel) { _, _ ->
                 pendingInstallItem = null

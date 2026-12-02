@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -318,6 +320,7 @@ object XapkInstaller {
 
             val action = "$ACTION_XAPK_INSTALL_STATUS.$sessionId"
             val appCtx = context.applicationContext
+            val activityRef = WeakReference(context as? Activity)
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context, intent: Intent) {
                     val status = intent.getIntExtra(
@@ -335,13 +338,24 @@ object XapkInstaller {
                                 intent.getParcelableExtra(Intent.EXTRA_INTENT)
                             }
                             if (confirmIntent != null) {
-                                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { ctx.startActivity(confirmIntent) }
-                                    .onFailure {
-                                        unregisterQuietly(appCtx, this)
-                                        extracted.stagingDir.deleteRecursively()
-                                        onStatusResult(false, it.localizedMessage ?: "Failed to open installer prompt.")
-                                    }
+                                val hostActivity = activityRef.get()
+                                val launchedFromActivity = if (hostActivity != null &&
+                                    !hostActivity.isFinishing &&
+                                    !hostActivity.isDestroyed
+                                ) {
+                                    runCatching { hostActivity.startActivity(confirmIntent) }.isSuccess
+                                } else {
+                                    false
+                                }
+                                if (!launchedFromActivity) {
+                                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { ctx.startActivity(confirmIntent) }
+                                        .onFailure {
+                                            unregisterQuietly(appCtx, this)
+                                            extracted.stagingDir.deleteRecursively()
+                                            onStatusResult(false, it.localizedMessage ?: "Failed to open installer prompt.")
+                                        }
+                                }
                             } else {
                                 unregisterQuietly(appCtx, this)
                                 extracted.stagingDir.deleteRecursively()
@@ -351,12 +365,12 @@ object XapkInstaller {
                         PackageInstaller.STATUS_SUCCESS -> {
                             unregisterQuietly(appCtx, this)
                             extracted.stagingDir.deleteRecursively()
-                            onStatusResult(true, context.getString(R.string.install_xapk_success))
+                            onStatusResult(true, appCtx.getString(R.string.install_xapk_success))
                         }
                         else -> {
                             unregisterQuietly(appCtx, this)
                             extracted.stagingDir.deleteRecursively()
-                            onStatusResult(false, mapPackageInstallerError(status, msg))
+                            onStatusResult(false, mapPackageInstallerError(appCtx, status, msg))
                         }
                     }
                 }
@@ -407,9 +421,9 @@ object XapkInstaller {
         runCatching { context.unregisterReceiver(receiver) }
     }
 
-    private fun mapPackageInstallerError(status: Int, systemMessage: String?): String {
+    private fun mapPackageInstallerError(context: Context, status: Int, systemMessage: String?): String {
         val base = when (status) {
-            PackageInstaller.STATUS_FAILURE_ABORTED -> "Installation was cancelled by user."
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "Installation was cancelled or blocked."
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Installation was blocked by device security policy."
             PackageInstaller.STATUS_FAILURE_CONFLICT -> "Conflicts with an existing installed package signature."
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "Package is incompatible with this device CPU architecture or Android version."
@@ -417,6 +431,16 @@ object XapkInstaller {
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Insufficient device storage space."
             else -> "Installation failed (code $status)."
         }
-        return if (!systemMessage.isNullOrBlank()) "$base\n($systemMessage)" else base
+        val withSystem = if (!systemMessage.isNullOrBlank()) "$base\n($systemMessage)" else base
+        val shouldSuggestMiuiHint = DeviceCompatibilityHelper.isMiuiOrHyperOs() && (
+            status == PackageInstaller.STATUS_FAILURE_BLOCKED ||
+                status == PackageInstaller.STATUS_FAILURE_ABORTED ||
+                status == PackageInstaller.STATUS_FAILURE
+            )
+        return if (shouldSuggestMiuiHint) {
+            "$withSystem\n\n${context.getString(R.string.install_miui_optimization_hint)}"
+        } else {
+            withSystem
+        }
     }
 }

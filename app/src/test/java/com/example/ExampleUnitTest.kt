@@ -118,7 +118,7 @@ class ExampleUnitTest {
                 restrictToTrustedStoreDomain = false
             )
         )
-        // Unidentified external popup probes headers safely and never falls back to floating ad browser
+        // Unidentified external popup probes headers safely and never falls back to floating ad browser when inside WebViewActivity
         assertEquals(
             CosmoWebViewHelper.RouteAction.IN_WEBVIEW,
             CosmoWebViewHelper.decideRoute(
@@ -126,6 +126,85 @@ class ExampleUnitTest {
                 targetUrl = "https://example.org/help",
                 restrictToTrustedStoreDomain = false,
                 afterHeaderProbe = true
+            )
+        )
+    }
+
+    @Test
+    fun `test 3b ad container signals, rotated ad hosts, and removal of external prompt`() {
+        // Rotated ad network domains open inside live Floating Ad Browser
+        val rotatedAd = UrlClassifier.classify("https://www.effectivegatecpm.com/k9x2p?zone=12")
+        assertEquals(UrlClassifier.Category.ADVERTISEMENT, rotatedAd.category)
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FLOATING_AD_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = rotatedAd,
+                targetUrl = "https://www.effectivegatecpm.com/k9x2p?zone=12",
+                restrictToTrustedStoreDomain = true
+            )
+        )
+
+        // Unknown domain inside an <ins>/ad container opens in Floating Ad Browser
+        val adContainerClick = UrlClassifier.classify(
+            url = "https://tracker.unknown-promo.example/click",
+            anchorHint = UrlClassifier.AnchorDownloadHint(
+                hasDownloadAttribute = false,
+                anchorText = "Claim Bonus",
+                inAdContainer = true
+            )
+        )
+        assertEquals(UrlClassifier.Category.ADVERTISEMENT, adContainerClick.category)
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FLOATING_AD_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = adContainerClick,
+                targetUrl = "https://tracker.unknown-promo.example/click",
+                restrictToTrustedStoreDomain = true
+            )
+        )
+
+        // Download button must still win even if placed near/inside an ad-styled container
+        val downloadInsideAdContainer = UrlClassifier.classify(
+            url = "https://mirror.example.com/get/game-build",
+            anchorHint = UrlClassifier.AnchorDownloadHint(
+                hasDownloadAttribute = false,
+                anchorText = "Download APK",
+                inAdContainer = true
+            )
+        )
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, downloadInsideAdContainer.category)
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FULL_PAGE_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = downloadInsideAdContainer,
+                targetUrl = "https://mirror.example.com/get/game-build",
+                restrictToTrustedStoreDomain = true,
+                afterHeaderProbe = true
+            )
+        )
+
+        // Store popup that is not a download/hosting page routes to Floating Ad Browser (not external browser prompt)
+        val nonDownloadStorePopup = UrlClassifier.classify("https://unknown-promo-redirect.example/offer", mimeType = "text/html")
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FLOATING_AD_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = nonDownloadStorePopup,
+                targetUrl = "https://unknown-promo-redirect.example/offer",
+                restrictToTrustedStoreDomain = true,
+                isPopupWindow = true,
+                afterHeaderProbe = true
+            )
+        )
+
+        // Normal external store click routes to Full-Page Browser (no EXTERNAL_PROMPT dialog)
+        val normalExternal = UrlClassifier.classify("https://example.org/guide")
+        assertEquals(
+            CosmoWebViewHelper.RouteAction.FULL_PAGE_BROWSER,
+            CosmoWebViewHelper.decideRoute(
+                classification = normalExternal,
+                targetUrl = "https://example.org/guide",
+                restrictToTrustedStoreDomain = true,
+                isPopupWindow = false
             )
         )
     }

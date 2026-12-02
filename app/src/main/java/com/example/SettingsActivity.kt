@@ -223,14 +223,31 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupInstallationControls() {
         binding.settingsInstallPermRow.setOnClickListener {
-            unknownSourcesLauncher.launch(InstallHelper.createUnknownAppSourcesIntent(this))
+            val launched = DeviceCompatibilityHelper.launchUnknownAppSourcesSettings(
+                this,
+                unknownSourcesLauncher,
+                InstallHelper.createUnknownAppSourcesIntent(this)
+            )
+            if (!launched) {
+                Toast.makeText(this, R.string.install_permission_message, Toast.LENGTH_LONG).show()
+            }
         }
 
         binding.settingsObbPermRow.setOnClickListener {
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
                 legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             } else {
-                obbSafLauncher.launch(ObbManager.createSafObbPickerIntent())
+                val launched = DeviceCompatibilityHelper.launchSafFolderPicker(
+                    obbSafLauncher,
+                    ObbManager.createSafObbPickerIntent()
+                )
+                if (!launched) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.settings_obb_support_title)
+                        .setMessage(R.string.install_saf_picker_unavailable)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
             }
         }
     }

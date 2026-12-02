@@ -58,7 +58,8 @@
                     android:maxLines="1"
                     android:textAppearance="@style/TextAppearance.Material3.BodySmall"
                     android:textColor="@color/cosmo_text_secondary"
-                    tools:text="https://example.com/offer" />
+                    android:visibility="gone"
+                    tools:text="" />
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton

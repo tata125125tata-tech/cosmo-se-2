@@ -3,7 +3,6 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -201,7 +200,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onExternalNavigationRequested(url: String) {
-                    showExternalNavigationDialog(url)
+                    openBrowserActivity(url, isDownloadHostingFlow = false)
                 }
 
                 override fun onDownloadHostingPageRequested(url: String) {
@@ -272,27 +271,6 @@ class MainActivity : AppCompatActivity() {
                         .show()
                 }
             }
-        }
-    }
-
-    private fun showExternalNavigationDialog(url: String) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.external_link_title)
-            .setMessage(getString(R.string.external_link_message, url))
-            .setPositiveButton(R.string.action_open_in_browser) { _, _ ->
-                openBrowserActivity(url)
-            }
-            .setNeutralButton(R.string.action_open_external) { _, _ ->
-                openInExternalBrowser(url)
-            }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
-    }
-
-    private fun openInExternalBrowser(url: String) {
-        if (!CosmoWebViewHelper.isSafeHttpsUrl(url)) return
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }
     }
 

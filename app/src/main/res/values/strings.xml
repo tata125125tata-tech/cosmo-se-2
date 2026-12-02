@@ -91,6 +91,9 @@
     <string name="install_xapk_preparing">Extracting and validating XAPK package…</string>
     <string name="install_xapk_success">Package installer completed.</string>
     <string name="install_xapk_obb_restricted">This XAPK contains OBB expansion data for %1$s.\n\nAndroid %2$s restricts direct access to Android/obb/. Grant folder access via Android storage picker or extract OBB manually if your device blocks Android/obb access.</string>
+    <string name="install_xapk_obb_redmi_note">On Redmi / Xiaomi (MIUI / HyperOS) devices, the system Files picker may restrict selecting Android/obb directly. If the picker blocks selection, tap "Install APK Only" or copy the OBB folder manually with Xiaomi File Manager.</string>
+    <string name="install_saf_picker_unavailable">Your device storage picker is unavailable or restricted for Android/obb. You can tap "Install APK Only" to install the game APK.</string>
+    <string name="install_miui_optimization_hint">On Redmi / Xiaomi (MIUI / HyperOS), if multi-APK split installation is blocked, check "Install unknown apps" in MIUI Security settings or temporarily disable MIUI Optimization in Developer Options.</string>
     <string name="action_select_obb_folder">Select OBB Folder</string>
     <string name="action_install_apk_only">Install APK Only</string>
 
