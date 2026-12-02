@@ -119,9 +119,11 @@ class AdBrowserDialog : DialogFragment() {
         binding.adWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            loadsImagesAutomatically = true
             useWideViewPort = true
             loadWithOverviewMode = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
             allowContentAccess = false
             @Suppress("DEPRECATION")
@@ -157,6 +159,7 @@ class AdBrowserDialog : DialogFragment() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
+                if (request?.isForMainFrame == false) return false
                 val targetUrl = request?.url?.toString() ?: return false
                 val classification = UrlClassifier.classify(targetUrl)
                 if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE ||

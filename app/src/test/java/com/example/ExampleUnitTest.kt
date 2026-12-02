@@ -41,6 +41,10 @@ class ExampleUnitTest {
         assertEquals(UrlClassifier.Category.ADVERTISEMENT, pathAd.category)
         assertEquals(UrlClassifier.Category.ADVERTISEMENT, queryAd.category)
         assertEquals(UrlClassifier.Category.ADVERTISEMENT, sponsoredAnchor.category)
+
+        // Subframe/iframe ad rendering (isForMainFrame = false) must never be intercepted as navigation
+        assertTrue(CosmoWebViewHelper.shouldAllowSubframeInWebView(isForMainFrame = false))
+        assertFalse(CosmoWebViewHelper.shouldAllowSubframeInWebView(isForMainFrame = true))
     }
 
     // Test Case 3: Game download buttons & hosting pages -> Full-page Browser (never AdBrowserDialog)

@@ -2,12 +2,18 @@ package com.example
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -15,6 +21,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -105,12 +113,33 @@ object CosmoWebViewHelper {
         fun onDownloadRequested(payload: DownloadRequestPayload)
     }
 
+    private const val DEBUG_TAG = "CosmoWebViewDebug"
+    private const val DEBUG_LOGGING = true
+
+    fun shouldAllowSubframeInWebView(isForMainFrame: Boolean): Boolean = !isForMainFrame
+
+    private fun debugLog(message: String) {
+        if (DEBUG_LOGGING) {
+            runCatching { Log.d(DEBUG_TAG, message) }
+        }
+    }
+
+    private fun debugWarn(message: String) {
+        if (DEBUG_LOGGING) {
+            runCatching { Log.w(DEBUG_TAG, message) }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun configureWebView(
         webView: WebView,
         restrictToTrustedStoreDomain: Boolean,
         callbacks: Callbacks
     ) {
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
@@ -121,6 +150,8 @@ object CosmoWebViewHelper {
             @Suppress("DEPRECATION")
             databaseEnabled = true
             loadsImagesAutomatically = true
+            blockNetworkImage = false
+            blockNetworkLoads = false
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true
@@ -128,7 +159,8 @@ object CosmoWebViewHelper {
             setSupportZoom(true)
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
             allowContentAccess = false
             @Suppress("DEPRECATION")
@@ -141,6 +173,12 @@ object CosmoWebViewHelper {
             cacheMode = WebSettings.LOAD_DEFAULT
         }
 
+        debugLog(
+            "[CONFIG] storeMode=$restrictToTrustedStoreDomain, " +
+                "mixedContent=COMPATIBILITY_MODE, thirdPartyCookies=${cookieManager.acceptThirdPartyCookies(webView)}, " +
+                "ua=${webView.settings.userAgentString}"
+        )
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 callbacks.onProgressChanged(newProgress)
@@ -150,39 +188,233 @@ object CosmoWebViewHelper {
                 callbacks.onPageTitleOrUrlChanged(title, view?.url)
             }
 
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    val level = consoleMessage.messageLevel()
+                    val formatted = "[CONSOLE][$level] ${consoleMessage.message()} " +
+                        "(${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                    if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
+                        debugWarn(formatted)
+                    } else {
+                        debugLog(formatted)
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                val context = view?.context ?: run {
+                    result?.cancel()
+                    return true
+                }
+                var resolved = false
+                val shown = runCatching {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.app_name)
+                        .setMessage(message.orEmpty())
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            if (!resolved) {
+                                resolved = true
+                                result?.confirm()
+                            }
+                        }
+                        .setOnCancelListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .setOnDismissListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.confirm()
+                            }
+                        }
+                        .show()
+                }.isSuccess
+                if (!shown && !resolved) {
+                    resolved = true
+                    result?.cancel()
+                }
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                val context = view?.context ?: run {
+                    result?.cancel()
+                    return true
+                }
+                var resolved = false
+                val shown = runCatching {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.app_name)
+                        .setMessage(message.orEmpty())
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            if (!resolved) {
+                                resolved = true
+                                result?.confirm()
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ ->
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .setOnCancelListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .setOnDismissListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .show()
+                }.isSuccess
+                if (!shown && !resolved) {
+                    resolved = true
+                    result?.cancel()
+                }
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                val context = view?.context ?: run {
+                    result?.cancel()
+                    return true
+                }
+                val input = EditText(context).apply {
+                    setText(defaultValue.orEmpty())
+                }
+                var resolved = false
+                val shown = runCatching {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.app_name)
+                        .setMessage(message.orEmpty())
+                        .setView(input)
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            if (!resolved) {
+                                resolved = true
+                                result?.confirm(input.text?.toString().orEmpty())
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel) { _, _ ->
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .setOnCancelListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .setOnDismissListener {
+                            if (!resolved) {
+                                resolved = true
+                                result?.cancel()
+                            }
+                        }
+                        .show()
+                }.isSuccess
+                if (!shown && !resolved) {
+                    resolved = true
+                    result?.cancel()
+                }
+                return true
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
+                debugLog("[POPUP] onCreateWindow isDialog=$isDialog, isUserGesture=$isUserGesture")
+                if (!isUserGesture) {
+                    debugLog("[POPUP] Ignored unsolicited script popup without user gesture")
+                    return false
+                }
                 val context = view?.context ?: return false
-                val tempWebView = WebView(context)
+                val tempWebView = WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                }
+                CookieManager.getInstance().setAcceptThirdPartyCookies(tempWebView, true)
+
                 var dispatched = false
+                val cleanupRunnable = Runnable {
+                    if (!dispatched) {
+                        dispatched = true
+                        debugLog("[POPUP] Cleanup idle popup WebView")
+                        runCatching {
+                            tempWebView.stopLoading()
+                            tempWebView.destroy()
+                        }
+                    }
+                }
+                view.postDelayed(cleanupRunnable, 4000L)
+
                 tempWebView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         innerView: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
                         val url = request?.url?.toString().orEmpty()
+                        debugLog("[POPUP] shouldOverrideUrlLoading url=$url")
+                        if (isIntermediatePopupUrl(url)) {
+                            return false
+                        }
                         if (!dispatched && url.isNotBlank()) {
                             dispatched = true
+                            view.removeCallbacks(cleanupRunnable)
                             handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
                         }
-                        view.post { tempWebView.destroy() }
+                        view.post { runCatching { tempWebView.destroy() } }
                         return true
                     }
 
                     override fun onPageStarted(innerView: WebView?, url: String?, favicon: Bitmap?) {
+                        debugLog("[POPUP] onPageStarted url=$url")
+                        if (isIntermediatePopupUrl(url)) {
+                            return
+                        }
                         if (!dispatched && !url.isNullOrBlank()) {
                             dispatched = true
+                            view.removeCallbacks(cleanupRunnable)
                             handlePopupUrl(view, url, restrictToTrustedStoreDomain, callbacks)
                         }
                         tempWebView.stopLoading()
-                        view.post { tempWebView.destroy() }
+                        view.post { runCatching { tempWebView.destroy() } }
                     }
                 }
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
+                    view.removeCallbacks(cleanupRunnable)
+                    tempWebView.destroy()
+                    return false
+                }
                 transport.webView = tempWebView
                 resultMsg.sendToTarget()
                 return true
@@ -198,9 +430,21 @@ object CosmoWebViewHelper {
             ): Boolean {
                 val targetUri = request?.url ?: return false
                 val targetUrl = targetUri.toString()
+
+                // Critical: Never intercept iframe/sub-frame loads (about:blank, data:, https:// ad frames)
+                if (shouldAllowSubframeInWebView(request.isForMainFrame)) {
+                    debugLog("[IFRAME] Allow subframe navigation: $targetUrl")
+                    return false
+                }
+
                 val classification = UrlClassifier.classify(targetUrl)
+                debugLog(
+                    "[NAV] url=$targetUrl category=${classification.category} " +
+                        "gesture=${request.hasGesture()} redirect=${request.isRedirect}"
+                )
 
                 if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE) {
+                    debugWarn("[NAV] Blocked insecure main-frame URL: $targetUrl")
                     callbacks.onBlockedInsecureUrl(targetUrl)
                     return true
                 }
@@ -219,10 +463,6 @@ object CosmoWebViewHelper {
                         callbacks = callbacks
                     )
                     return true
-                }
-
-                if (!request.isForMainFrame) {
-                    return false
                 }
 
                 val isTrusted = isTrustedStoreHost(targetUri.host)
@@ -273,8 +513,24 @@ object CosmoWebViewHelper {
                 return false
             }
 
+            override fun onLoadResource(view: WebView?, url: String?) {
+                if (!url.isNullOrBlank()) {
+                    val lower = url.lowercase(Locale.US)
+                    if (lower.endsWith(".js") ||
+                        lower.contains(".js?") ||
+                        lower.contains("ad") ||
+                        lower.contains("banner") ||
+                        lower.contains("frame")
+                    ) {
+                        debugLog("[RESOURCE] $url")
+                    }
+                }
+                super.onLoadResource(view, url)
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 mainFrameFailed = false
+                debugLog("[PAGE_START] $url")
                 callbacks.onPageLoadStarted(url)
                 callbacks.onPageTitleOrUrlChanged(view?.title, url)
             }
@@ -282,6 +538,7 @@ object CosmoWebViewHelper {
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 installPassiveClickContextTracker(view)
+                debugLog("[PAGE_FINISH] $url mainFrameFailed=$mainFrameFailed")
                 if (!mainFrameFailed) {
                     callbacks.onPageLoadFinished(url)
                 }
@@ -293,11 +550,16 @@ object CosmoWebViewHelper {
                 request: WebResourceRequest?,
                 error: WebResourceError?
             ) {
-                if (request?.isForMainFrame == true) {
+                val isMain = request?.isForMainFrame == true
+                val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    error?.description?.toString()
+                } else null
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    error?.errorCode
+                } else null
+                debugWarn("[WEB_ERROR] mainFrame=$isMain code=$code desc=$desc url=${request?.url}")
+                if (isMain) {
                     mainFrameFailed = true
-                    val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        error?.description?.toString()
-                    } else null
                     callbacks.onNetworkError(desc)
                 }
             }
@@ -307,10 +569,22 @@ object CosmoWebViewHelper {
                 request: WebResourceRequest?,
                 errorResponse: WebResourceResponse?
             ) {
-                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 500) {
+                val isMain = request?.isForMainFrame == true
+                val status = errorResponse?.statusCode ?: 0
+                debugWarn("[HTTP_ERROR] mainFrame=$isMain status=$status url=${request?.url}")
+                if (isMain && status >= 500) {
                     mainFrameFailed = true
-                    callbacks.onNetworkError("Server error (${errorResponse?.statusCode})")
+                    callbacks.onNetworkError("Server error ($status)")
                 }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                debugWarn("[SSL_ERROR] primaryError=${error?.primaryError} url=${error?.url}")
+                handler?.cancel()
             }
         }
 
@@ -756,6 +1030,14 @@ object CosmoWebViewHelper {
             DownloadFormat.OBB -> "application/octet-stream"
             else -> null
         }
+    }
+
+    private fun isIntermediatePopupUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val lower = url.trim().lowercase(Locale.US)
+        return lower == "about:blank" ||
+            lower.startsWith("about:") ||
+            lower.startsWith("javascript:")
     }
 
     fun isTrustedStoreHost(host: String?): Boolean {
