@@ -7,6 +7,8 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Message
 import android.util.AttributeSet
+import android.util.Log
+import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -18,12 +20,36 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.BuildConfig
 import com.example.UrlClassifier
 import java.net.URI
 import java.util.Locale
 
+object AdLogger {
+    private const val TAG = "CosmoAdDebug"
+
+    @Volatile
+    var testListener: ((level: String, message: String) -> Unit)? = null
+
+    fun d(message: String) {
+        testListener?.invoke("D", message)
+        runCatching { Log.d(TAG, message) }
+    }
+
+    fun w(message: String) {
+        testListener?.invoke("W", message)
+        runCatching { Log.w(TAG, message) }
+    }
+
+    fun e(message: String) {
+        testListener?.invoke("E", message)
+        runCatching { Log.e(TAG, message) }
+    }
+}
+
 /**
- * Isolated WebView dedicated solely to rendering the native popunder advertisement script.
+ * Isolated WebView dedicated solely to rendering the native popunder advertisement script
+ * and hosting legitimate ad landing pages/redirects.
  * Strictly separated from the Store WebView and blocks all automatic file downloads.
  */
 class AdWebView @JvmOverloads constructor(
@@ -34,17 +60,23 @@ class AdWebView @JvmOverloads constructor(
 
     interface AdWebViewListener {
         fun onProgressChanged(progress: Int)
-        fun onPageStarted(url: String?)
-        fun onPageFinished(url: String?)
-        fun onLoadError(message: String?)
+        fun onPageStarted(url: String?, isPopupWindow: Boolean)
+        fun onPageFinished(url: String?, isPopupWindow: Boolean)
+        fun onCreatePopupWindow(popupWebView: WebView)
+        fun onClosePopupWindow(popupWebView: WebView)
+        fun onLoadError(message: String?, isPopupWindow: Boolean)
     }
 
     private var listener: AdWebViewListener? = null
     private var mainFrameFailed: Boolean = false
     private var isReleased: Boolean = false
+    private var hasLoadedScriptOnce: Boolean = false
 
     init {
-        configureAdSettings()
+        if (BuildConfig.DEBUG) {
+            runCatching { setWebContentsDebuggingEnabled(true) }
+        }
+        configureWebViewInstance(targetWebView = this, isPopupWindow = false)
     }
 
     fun setAdWebViewListener(adListener: AdWebViewListener?) {
@@ -52,12 +84,19 @@ class AdWebView @JvmOverloads constructor(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureAdSettings() {
+    private fun configureWebViewInstance(
+        targetWebView: WebView,
+        isPopupWindow: Boolean
+    ) {
+        runCatching {
+            targetWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        }
+
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(this, true)
+        cookieManager.setAcceptThirdPartyCookies(targetWebView, true)
 
-        settings.apply {
+        targetWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             @Suppress("DEPRECATION")
@@ -67,13 +106,13 @@ class AdWebView @JvmOverloads constructor(
             blockNetworkLoads = false
             useWideViewPort = true
             loadWithOverviewMode = true
-            builtInZoomControls = false
+            builtInZoomControls = true
             displayZoomControls = false
-            setSupportZoom(false)
+            setSupportZoom(true)
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             mediaPlaybackRequiresUserGesture = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
             allowContentAccess = false
             @Suppress("DEPRECATION")
@@ -86,14 +125,29 @@ class AdWebView @JvmOverloads constructor(
             cacheMode = WebSettings.LOAD_DEFAULT
         }
 
+        AdLogger.d(
+            "[CONFIG] popup=$isPopupWindow js=${targetWebView.settings.javaScriptEnabled} " +
+                "dom=${targetWebView.settings.domStorageEnabled} " +
+                "thirdPartyCookies=${cookieManager.acceptThirdPartyCookies(targetWebView)} " +
+                "multiWindow=${targetWebView.settings.supportMultipleWindows()}"
+        )
+
         // Never automatically download any file triggered by advertisements.
-        setDownloadListener(
-            DownloadListener { _, _, _, _, _ ->
-                // Intentionally blocked: advertisement content must never enqueue app/file downloads.
+        targetWebView.setDownloadListener(
+            DownloadListener { url, _, contentDisposition, mimeType, _ ->
+                AdLogger.w(
+                    "[DOWNLOAD_BLOCKED] popup=$isPopupWindow url=$url " +
+                        "mime=$mimeType disp=$contentDisposition"
+                )
             }
         )
 
-        webChromeClient = object : WebChromeClient() {
+        targetWebView.webChromeClient = createChromeClient(isPopupWindow = isPopupWindow)
+        targetWebView.webViewClient = createAdWebViewClient(isPopupWindow = isPopupWindow)
+    }
+
+    private fun createChromeClient(isPopupWindow: Boolean): WebChromeClient {
+        return object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (!isReleased) {
                     listener?.onProgressChanged(newProgress)
@@ -101,7 +155,17 @@ class AdWebView @JvmOverloads constructor(
             }
 
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                return true
+                if (consoleMessage != null) {
+                    val level = consoleMessage.messageLevel()
+                    val formatted = "[CONSOLE][popup=$isPopupWindow][$level] ${consoleMessage.message()} " +
+                        "(${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                    when (level) {
+                        ConsoleMessage.MessageLevel.ERROR -> AdLogger.e(formatted)
+                        ConsoleMessage.MessageLevel.WARNING -> AdLogger.w(formatted)
+                        else -> AdLogger.d(formatted)
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage)
             }
 
             override fun onCreateWindow(
@@ -110,102 +174,96 @@ class AdWebView @JvmOverloads constructor(
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                if (isReleased || view == null || resultMsg == null) return false
-                val tempPopupWebView = WebView(view.context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    setDownloadListener { _, _, _, _, _ -> }
-                }
-                CookieManager.getInstance().setAcceptThirdPartyCookies(tempPopupWebView, true)
-
-                var routed = false
-                val cleanupRunnable = Runnable {
-                    if (!routed) {
-                        routed = true
-                        runCatching {
-                            tempPopupWebView.stopLoading()
-                            tempPopupWebView.destroy()
-                        }
-                    }
-                }
-                view.postDelayed(cleanupRunnable, 4000L)
-
-                tempPopupWebView.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        innerView: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val targetUrl = request?.url?.toString().orEmpty()
-                        if (targetUrl.equals("about:blank", ignoreCase = true)) {
-                            return false
-                        }
-                        if (!routed && isPermittedAdNavigationUrl(targetUrl)) {
-                            routed = true
-                            view.removeCallbacks(cleanupRunnable)
-                            if (!isReleased) {
-                                this@AdWebView.loadUrl(targetUrl)
-                            }
-                        }
-                        view.post { runCatching { tempPopupWebView.destroy() } }
-                        return true
-                    }
-
-                    override fun onPageStarted(innerView: WebView?, url: String?, favicon: Bitmap?) {
-                        if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) {
-                            return
-                        }
-                        if (!routed && isPermittedAdNavigationUrl(url)) {
-                            routed = true
-                            view.removeCallbacks(cleanupRunnable)
-                            if (!isReleased) {
-                                this@AdWebView.loadUrl(url)
-                            }
-                        }
-                        tempPopupWebView.stopLoading()
-                        view.post { runCatching { tempPopupWebView.destroy() } }
-                    }
-                }
-
-                val transport = resultMsg.obj as? WebViewTransport ?: run {
-                    view.removeCallbacks(cleanupRunnable)
-                    tempPopupWebView.destroy()
+                AdLogger.d(
+                    "[POPUP_CREATE] fromPopup=$isPopupWindow isDialog=$isDialog " +
+                        "isUserGesture=$isUserGesture"
+                )
+                if (isReleased || view == null || resultMsg == null) {
                     return false
                 }
-                transport.webView = tempPopupWebView
+                val transport = resultMsg.obj as? WebViewTransport ?: return false
+
+                // Create a real, hardware-accelerated child WebView and attach it live
+                // so window.open(), target="_blank", document.write(), and redirects render visibly.
+                val popupWebView = WebView(view.context)
+                configureWebViewInstance(targetWebView = popupWebView, isPopupWindow = true)
+                listener?.onCreatePopupWindow(popupWebView)
+
+                transport.webView = popupWebView
                 resultMsg.sendToTarget()
                 return true
             }
-        }
 
-        webViewClient = object : WebViewClient() {
+            override fun onCloseWindow(window: WebView?) {
+                AdLogger.d("[POPUP_CLOSE] popup=$isPopupWindow")
+                if (window != null && window !== this@AdWebView) {
+                    listener?.onClosePopupWindow(window)
+                }
+            }
+        }
+    }
+
+    private fun createAdWebViewClient(isPopupWindow: Boolean): WebViewClient {
+        return object : WebViewClient() {
+            private var popupMainFrameFailed = false
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url?.toString().orEmpty()
-                if (request?.isForMainFrame == false) {
-                    return !isPermittedAdSubframeUrl(url)
+                val isMainFrame = request?.isForMainFrame != false
+                val isRedirect = request?.isRedirect == true
+
+                if (!isMainFrame) {
+                    AdLogger.d("[SUBFRAME_NAV] popup=$isPopupWindow url=$url")
+                    // Allow legitimate ad iframes and subresources to load natively
+                    return false
                 }
+
+                if (isRedirect) {
+                    AdLogger.d(
+                        "[REDIRECT] popup=$isPopupWindow destination=$url " +
+                            "gesture=${request?.hasGesture()}"
+                    )
+                } else {
+                    AdLogger.d(
+                        "[NAV] popup=$isPopupWindow url=$url " +
+                            "gesture=${request?.hasGesture()}"
+                    )
+                }
+
+                if (url.startsWith("http://", ignoreCase = true)) {
+                    AdLogger.w("[HTTP_CLEARTEXT_REDIRECT_ATTEMPT] popup=$isPopupWindow url=$url")
+                }
+
                 if (!isPermittedAdNavigationUrl(url)) {
-                    // Block non-HTTPS, external app intents, and any direct file download URLs
+                    AdLogger.w("[NAV_BLOCKED] popup=$isPopupWindow url=$url")
                     return true
                 }
-                // Allow HTTPS navigation and redirects inside this isolated AdWebView
+
+                // Return false so Android WebView loads and renders the HTML page/redirect natively
                 return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (isReleased) return
-                mainFrameFailed = false
-                listener?.onPageStarted(url)
+                if (isPopupWindow) {
+                    popupMainFrameFailed = false
+                } else {
+                    mainFrameFailed = false
+                }
+                AdLogger.d("[PAGE_START] popup=$isPopupWindow url=$url")
+                listener?.onPageStarted(url, isPopupWindow)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (isReleased) return
                 CookieManager.getInstance().flush()
-                if (!mainFrameFailed) {
-                    listener?.onPageFinished(url)
+                val failed = if (isPopupWindow) popupMainFrameFailed else mainFrameFailed
+                AdLogger.d("[PAGE_FINISH] popup=$isPopupWindow failed=$failed url=$url")
+                if (!failed) {
+                    listener?.onPageFinished(url, isPopupWindow)
                 }
             }
 
@@ -215,12 +273,26 @@ class AdWebView @JvmOverloads constructor(
                 error: WebResourceError?
             ) {
                 if (isReleased) return
-                if (request?.isForMainFrame == true) {
-                    mainFrameFailed = true
-                    val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        error?.description?.toString()
-                    } else null
-                    listener?.onLoadError(message)
+                val isMain = request?.isForMainFrame == true
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.errorCode else null
+                val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    error?.description?.toString()
+                } else null
+                AdLogger.w(
+                    "[WEB_ERROR] popup=$isPopupWindow mainFrame=$isMain " +
+                        "code=$code desc=$desc url=${request?.url}"
+                )
+
+                // Ignore transient aborted navigations caused by JS/meta redirects (ERR_ABORTED / ERROR_UNKNOWN)
+                val isAbortedRedirect = code == ERROR_UNKNOWN ||
+                    desc?.contains("ERR_ABORTED", ignoreCase = true) == true
+                if (isMain && !isAbortedRedirect) {
+                    if (isPopupWindow) {
+                        popupMainFrameFailed = true
+                    } else {
+                        mainFrameFailed = true
+                    }
+                    listener?.onLoadError(desc, isPopupWindow)
                 }
             }
 
@@ -230,10 +302,19 @@ class AdWebView @JvmOverloads constructor(
                 errorResponse: WebResourceResponse?
             ) {
                 if (isReleased) return
+                val isMain = request?.isForMainFrame == true
                 val status = errorResponse?.statusCode ?: 0
-                if (request?.isForMainFrame == true && status >= 500) {
-                    mainFrameFailed = true
-                    listener?.onLoadError("HTTP $status")
+                AdLogger.w(
+                    "[HTTP_ERROR] popup=$isPopupWindow mainFrame=$isMain " +
+                        "status=$status url=${request?.url}"
+                )
+                if (isMain && status >= 500) {
+                    if (isPopupWindow) {
+                        popupMainFrameFailed = true
+                    } else {
+                        mainFrameFailed = true
+                    }
+                    listener?.onLoadError("HTTP $status", isPopupWindow)
                 }
             }
 
@@ -242,24 +323,38 @@ class AdWebView @JvmOverloads constructor(
                 handler: SslErrorHandler?,
                 error: SslError?
             ) {
+                AdLogger.e(
+                    "[SSL_ERROR] popup=$isPopupWindow primaryError=${error?.primaryError} " +
+                        "url=${error?.url}"
+                )
                 handler?.cancel()
                 if (!isReleased) {
-                    mainFrameFailed = true
-                    listener?.onLoadError("SSL certificate error")
+                    if (isPopupWindow) {
+                        popupMainFrameFailed = true
+                    } else {
+                        mainFrameFailed = true
+                    }
+                    listener?.onLoadError("SSL certificate error", isPopupWindow)
                 }
             }
         }
     }
 
-    fun loadAdScript() {
+    fun loadAdScript(forceReload: Boolean = false) {
         if (isReleased) return
+        if (hasLoadedScriptOnce && !forceReload) {
+            AdLogger.d("[SCRIPT_LOAD] Skipped duplicate loadAdScript()")
+            return
+        }
+        hasLoadedScriptOnce = true
         mainFrameFailed = false
+        AdLogger.d("[SCRIPT_LOAD] Loading script src=$AD_SCRIPT_SRC baseUrl=$AD_PUBLISHER_BASE_URL")
         loadDataWithBaseURL(
-            AD_BASE_URL,
+            AD_PUBLISHER_BASE_URL,
             buildAdHtml(),
             "text/html",
             "UTF-8",
-            null
+            AD_PUBLISHER_BASE_URL
         )
     }
 
@@ -281,12 +376,12 @@ class AdWebView @JvmOverloads constructor(
         const val AD_SCRIPT_SRC = "https://sufae.com/1/e2cde26559829a434a38854fe801ce79"
         const val AD_SCRIPT_TAG =
             "<script data-cfasync=\"false\" src=\"$AD_SCRIPT_SRC\"></script>"
-        const val AD_BASE_URL = "https://sufae.com/"
+        const val AD_PUBLISHER_BASE_URL = "https://cosmo-game.pages.dev/"
 
         fun buildAdHtml(): String {
             return """
                 <!DOCTYPE html>
-                <html>
+                <html lang="en">
                 <head>
                     <meta charset="utf-8" />
                     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -296,13 +391,46 @@ class AdWebView @JvmOverloads constructor(
                             padding: 0;
                             width: 100%;
                             height: 100%;
-                            background: transparent;
+                            min-height: 100vh;
+                            background: #FFFFFF;
                             overflow: auto;
+                        }
+                        #ad-root {
+                            width: 100%;
+                            min-height: 100vh;
                         }
                     </style>
                 </head>
                 <body>
+                    <div id="ad-root"></div>
                     $AD_SCRIPT_TAG
+                    <script>
+                        (function() {
+                            try {
+                                var tag = document.querySelector('script[src*="sufae.com"]');
+                                if (tag) {
+                                    tag.addEventListener('load', function() {
+                                        console.log('[AdScript] Script tag loaded: ' + tag.src);
+                                    });
+                                    tag.addEventListener('error', function() {
+                                        console.error('[AdScript] Script tag failed to load: ' + tag.src);
+                                    });
+                                }
+                                if (typeof MutationObserver !== 'undefined') {
+                                    var obs = new MutationObserver(function(mutations) {
+                                        var added = 0;
+                                        for (var i = 0; i < mutations.length; i++) {
+                                            added += mutations[i].addedNodes ? mutations[i].addedNodes.length : 0;
+                                        }
+                                        if (added > 0) {
+                                            console.log('[AdDOM] Injected nodes=' + added);
+                                        }
+                                    });
+                                    obs.observe(document.documentElement, { childList: true, subtree: true });
+                                }
+                            } catch (e) {}
+                        })();
+                    </script>
                 </body>
                 </html>
             """.trimIndent()
@@ -321,16 +449,6 @@ class AdWebView @JvmOverloads constructor(
             // Strictly block direct APK/XAPK/OBB download URLs inside the ad WebView
             val classification = UrlClassifier.classify(trimmed)
             return classification.category != UrlClassifier.Category.DIRECT_DOWNLOAD
-        }
-
-        fun isPermittedAdSubframeUrl(url: String?): Boolean {
-            if (url.isNullOrBlank()) return false
-            val lower = url.trim().lowercase(Locale.US)
-            if (lower == "about:blank" || lower.startsWith("data:") || lower.startsWith("blob:")) {
-                return true
-            }
-            val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
-            return uri.scheme?.lowercase(Locale.US) == "https" && !uri.host.isNullOrBlank()
         }
     }
 }

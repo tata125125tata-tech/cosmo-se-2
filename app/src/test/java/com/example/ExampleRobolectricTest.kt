@@ -8,6 +8,7 @@ import android.widget.ImageButton
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import com.example.ad.AdLogger
 import com.example.ad.AdWebView
 import com.example.ad.AdvertisementManager
 import com.example.ad.FullScreenAdActivity
@@ -302,40 +303,56 @@ class ExampleRobolectricTest {
 
     @Test
     fun `fullscreen ad enforces 10 second countdown, configures isolated webview, and closes only after countdown`() {
-        val intent = FullScreenAdActivity.createIntent(
-            context = context,
-            requestToken = "test-token-10s",
-            triggerSource = AdvertisementManager.TriggerSource.DOWNLOAD
-        )
-        val controller = Robolectric.buildActivity(FullScreenAdActivity::class.java, intent)
-            .create()
-            .start()
-            .resume()
-        val activity = controller.get()
+        val capturedLogs = mutableListOf<String>()
+        AdLogger.testListener = { level, msg -> capturedLogs.add("$level:$msg") }
+        try {
+            val intent = FullScreenAdActivity.createIntent(
+                context = context,
+                requestToken = "test-token-10s",
+                triggerSource = AdvertisementManager.TriggerSource.DOWNLOAD
+            )
+            val controller = Robolectric.buildActivity(FullScreenAdActivity::class.java, intent)
+                .create()
+                .start()
+                .resume()
+            val activity = controller.get()
 
-        val closeBtn = activity.findViewById<MaterialButton>(R.id.adCloseButton)
-        val adWebView = activity.findViewById<AdWebView>(R.id.adWebView)
+            val closeBtn = activity.findViewById<MaterialButton>(R.id.adCloseButton)
+            val adWebView = activity.findViewById<AdWebView>(R.id.adWebView)
+            val popupContainer = activity.findViewById<android.widget.FrameLayout>(R.id.adPopupContainer)
 
-        assertFalse(closeBtn.isEnabled)
-        assertTrue(closeBtn.text.toString().contains("10"))
-        assertTrue(adWebView.settings.javaScriptEnabled)
-        assertTrue(adWebView.settings.domStorageEnabled)
-        assertTrue(CookieManager.getInstance().acceptCookie())
+            assertFalse(closeBtn.isEnabled)
+            assertTrue(closeBtn.text.toString().contains("10"))
+            assertTrue(adWebView.settings.javaScriptEnabled)
+            assertTrue(adWebView.settings.domStorageEnabled)
+            assertTrue(adWebView.settings.supportMultipleWindows())
+            assertTrue(adWebView.settings.javaScriptCanOpenWindowsAutomatically)
+            assertEquals(
+                android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE,
+                adWebView.settings.mixedContentMode
+            )
+            assertTrue(CookieManager.getInstance().acceptCookie())
+            assertEquals(View.GONE, popupContainer.visibility)
+            assertTrue(capturedLogs.any { it.contains("[CONFIG]") })
+            assertTrue(capturedLogs.any { it.contains("[SCRIPT_LOAD]") })
 
-        // Attempting early close or Back press before 10s must not dismiss the ad
-        closeBtn.performClick()
-        activity.onBackPressedDispatcher.onBackPressed()
-        assertFalse(activity.isFinishing)
+            // Attempting early close or Back press before 10s must not dismiss the ad
+            closeBtn.performClick()
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertFalse(activity.isFinishing)
 
-        // Complete 10s countdown -> Close becomes enabled
-        activity.completeCountdownForTesting()
-        assertTrue(closeBtn.isEnabled)
-        assertEquals(context.getString(R.string.ad_close_ready), closeBtn.text.toString())
+            // Complete 10s countdown -> Close becomes enabled
+            activity.completeCountdownForTesting()
+            assertTrue(closeBtn.isEnabled)
+            assertEquals(context.getString(R.string.ad_close_ready), closeBtn.text.toString())
 
-        closeBtn.performClick()
-        assertTrue(activity.isFinishing)
+            closeBtn.performClick()
+            assertTrue(activity.isFinishing)
 
-        controller.pause().stop().destroy()
+            controller.pause().stop().destroy()
+        } finally {
+            AdLogger.testListener = null
+        }
     }
 
     @Test

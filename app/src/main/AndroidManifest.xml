@@ -83,6 +83,7 @@
             android:name=".ad.FullScreenAdActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false"
+            android:hardwareAccelerated="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.CosmoGameStore" />
 

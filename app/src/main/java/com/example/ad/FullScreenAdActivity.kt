@@ -4,7 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -24,11 +29,21 @@ class FullScreenAdActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFullscreenAdBinding
     private lateinit var advertisementManager: AdvertisementManager
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val popupWebViews = ArrayList<WebView>()
+
     private var requestToken: String = ""
     private var countdownTimer: CountDownTimer? = null
     private var remainingMillis: Long = AdvertisementManager.AD_COUNTDOWN_DURATION_MS
     private var countdownCompleted: Boolean = false
     private var closeNotified: Boolean = false
+
+    private val loadingTimeoutRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && ::binding.isInitialized) {
+            AdLogger.w("[TIMEOUT] Loading indicator hidden after ${LOAD_TIMEOUT_MS}ms timeout")
+            hideLoadingIndicators()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,19 +80,22 @@ class FullScreenAdActivity : AppCompatActivity() {
             startCountdown(remainingMillis)
         }
 
-        binding.adWebView.loadAdScript()
+        showLoadingIndicators()
+        binding.adWebView.loadAdScript(forceReload = false)
     }
 
     override fun onResume() {
         super.onResume()
         if (::binding.isInitialized) {
             binding.adWebView.onResume()
+            popupWebViews.forEach { it.onResume() }
         }
     }
 
     override fun onPause() {
         if (::binding.isInitialized) {
             binding.adWebView.onPause()
+            popupWebViews.forEach { it.onPause() }
         }
         super.onPause()
     }
@@ -90,9 +108,11 @@ class FullScreenAdActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(loadingTimeoutRunnable)
         countdownTimer?.cancel()
         countdownTimer = null
         notifyManagerClosedIfNeeded()
+        releasePopupWebViews()
         if (::binding.isInitialized) {
             binding.adWebView.releaseSafely()
         }
@@ -124,8 +144,9 @@ class FullScreenAdActivity : AppCompatActivity() {
         }
         binding.adRetryButton.setOnClickListener {
             binding.adErrorLayout.visibility = View.GONE
-            binding.adProgressBar.visibility = View.VISIBLE
-            binding.adWebView.loadAdScript()
+            showLoadingIndicators()
+            releasePopupWebViews()
+            binding.adWebView.loadAdScript(forceReload = true)
         }
     }
 
@@ -141,16 +162,39 @@ class FullScreenAdActivity : AppCompatActivity() {
                     }
                 }
 
-                override fun onPageStarted(url: String?) {
+                override fun onPageStarted(url: String?, isPopupWindow: Boolean) {
                     binding.adErrorLayout.visibility = View.GONE
+                    showLoadingIndicators()
                 }
 
-                override fun onPageFinished(url: String?) {
-                    binding.adProgressBar.visibility = View.GONE
+                override fun onPageFinished(url: String?, isPopupWindow: Boolean) {
+                    if (isPopupWindow || url != AdWebView.AD_PUBLISHER_BASE_URL) {
+                        hideLoadingIndicators()
+                    } else {
+                        // Wrapper HTML finished; keep brief loading indicator until external script renders
+                        binding.adProgressBar.visibility = View.GONE
+                        mainHandler.postDelayed({
+                            if (!isFinishing && !isDestroyed && ::binding.isInitialized) {
+                                binding.adLoadingSpinner.visibility = View.GONE
+                            }
+                        }, SCRIPT_SETTLE_DELAY_MS)
+                    }
                 }
 
-                override fun onLoadError(message: String?) {
-                    binding.adProgressBar.visibility = View.GONE
+                override fun onCreatePopupWindow(popupWebView: WebView) {
+                    attachPopupWebView(popupWebView)
+                }
+
+                override fun onClosePopupWindow(popupWebView: WebView) {
+                    detachPopupWebView(popupWebView)
+                }
+
+                override fun onLoadError(message: String?, isPopupWindow: Boolean) {
+                    hideLoadingIndicators()
+                    // Never cover an active popup landing page if only the background script wrapper erred
+                    if (!isPopupWindow && popupWebViews.isNotEmpty()) {
+                        return
+                    }
                     binding.adErrorMessage.text = if (!message.isNullOrBlank()) {
                         "${getString(R.string.ad_error_message)}\n($message)"
                     } else {
@@ -160,6 +204,62 @@ class FullScreenAdActivity : AppCompatActivity() {
                 }
             }
         )
+    }
+
+    private fun attachPopupWebView(popupWebView: WebView) {
+        binding.adErrorLayout.visibility = View.GONE
+        showLoadingIndicators()
+        popupWebViews.add(popupWebView)
+        binding.adPopupContainer.visibility = View.VISIBLE
+        binding.adPopupContainer.addView(
+            popupWebView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        AdLogger.d("[POPUP_ATTACH] Active popup count=${popupWebViews.size}")
+    }
+
+    private fun detachPopupWebView(popupWebView: WebView) {
+        popupWebViews.remove(popupWebView)
+        binding.adPopupContainer.removeView(popupWebView)
+        if (popupWebViews.isEmpty()) {
+            binding.adPopupContainer.visibility = View.GONE
+        }
+        runCatching {
+            popupWebView.stopLoading()
+            popupWebView.loadUrl("about:blank")
+            popupWebView.destroy()
+        }
+    }
+
+    private fun releasePopupWebViews() {
+        if (!::binding.isInitialized) return
+        val copy = popupWebViews.toList()
+        popupWebViews.clear()
+        binding.adPopupContainer.removeAllViews()
+        binding.adPopupContainer.visibility = View.GONE
+        copy.forEach { child ->
+            runCatching {
+                child.stopLoading()
+                child.loadUrl("about:blank")
+                child.destroy()
+            }
+        }
+    }
+
+    private fun showLoadingIndicators() {
+        mainHandler.removeCallbacks(loadingTimeoutRunnable)
+        mainHandler.postDelayed(loadingTimeoutRunnable, LOAD_TIMEOUT_MS)
+        binding.adLoadingSpinner.visibility = View.VISIBLE
+        binding.adProgressBar.visibility = View.VISIBLE
+    }
+
+    private fun hideLoadingIndicators() {
+        mainHandler.removeCallbacks(loadingTimeoutRunnable)
+        binding.adLoadingSpinner.visibility = View.GONE
+        binding.adProgressBar.visibility = View.GONE
     }
 
     private fun startCountdown(durationMs: Long) {
@@ -235,6 +335,9 @@ class FullScreenAdActivity : AppCompatActivity() {
         private const val STATE_REQUEST_TOKEN = "state_request_token"
         private const val STATE_REMAINING_MILLIS = "state_remaining_millis"
         private const val STATE_COUNTDOWN_COMPLETED = "state_countdown_completed"
+
+        private const val LOAD_TIMEOUT_MS = 8_000L
+        private const val SCRIPT_SETTLE_DELAY_MS = 1_500L
 
         fun createIntent(
             context: Context,

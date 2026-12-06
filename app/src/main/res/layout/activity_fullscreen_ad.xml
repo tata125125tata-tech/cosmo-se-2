@@ -77,6 +77,23 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <FrameLayout
+            android:id="@+id/adPopupContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/cosmo_surface"
+            android:visibility="gone" />
+
+        <com.google.android.material.progressindicator.CircularProgressIndicator
+            android:id="@+id/adLoadingSpinner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            android:visibility="visible"
+            app:indicatorColor="@color/cosmo_primary"
+            app:trackThickness="3dp" />
+
         <LinearLayout
             android:id="@+id/adErrorLayout"
             android:layout_width="match_parent"
