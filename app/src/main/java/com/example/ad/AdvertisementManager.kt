@@ -53,6 +53,7 @@ class AdvertisementManager internal constructor(
     private var topResumedActivityRef: WeakReference<Activity>? = null
 
     private val activeInstallFlows = HashSet<String>()
+    private var activeDownloadChecker: (() -> Boolean)? = null
     private var isLifecycleRegistered: Boolean = false
 
     private var isAdShowing: Boolean = false
@@ -81,6 +82,13 @@ class AdvertisementManager internal constructor(
 
     fun isInstallationInProgress(): Boolean = activeInstallFlows.isNotEmpty()
 
+    fun setActiveDownloadChecker(checker: (() -> Boolean)?) {
+        activeDownloadChecker = checker
+    }
+
+    fun isActiveDownloadInProgress(): Boolean =
+        runCatching { activeDownloadChecker?.invoke() == true }.getOrDefault(false)
+
     fun getRemainingIntervalMs(): Long {
         if (!isAutoTimerScheduled) return remainingIntervalMs
         val elapsed = (timeSource.elapsedRealtimeMs() - timerScheduledAtMs).coerceAtLeast(0L)
@@ -101,8 +109,12 @@ class AdvertisementManager internal constructor(
                 isAppForeground() &&
                 !isAdShowing
             ) {
-                deferredAutoAdAfterInstall = false
-                tryTriggerAutomaticAd()
+                if (isActiveDownloadInProgress()) {
+                    scheduleBusyRecheck()
+                } else {
+                    deferredAutoAdAfterInstall = false
+                    tryTriggerAutomaticAd()
+                }
             }
         }
     }
@@ -186,12 +198,20 @@ class AdvertisementManager internal constructor(
             deferredAutoAdAfterInstall = true
             return
         }
+        if (isActiveDownloadInProgress()) {
+            scheduleBusyRecheck()
+            return
+        }
 
         tryTriggerAutomaticAd()
     }
 
     private fun tryTriggerAutomaticAd() {
         if (!isAppForeground() || isAdShowing || isInstallationInProgress()) {
+            return
+        }
+        if (isActiveDownloadInProgress()) {
+            scheduleBusyRecheck()
             return
         }
         val hostActivity = topResumedActivityRef?.get()
@@ -223,11 +243,25 @@ class AdvertisementManager internal constructor(
         }
     }
 
+    private fun scheduleBusyRecheck() {
+        if (!isAppForeground() || isAdShowing || isAutoTimerScheduled) {
+            return
+        }
+        remainingIntervalMs = BUSY_RECHECK_DELAY_MS
+        timerScheduledAtMs = timeSource.elapsedRealtimeMs()
+        isAutoTimerScheduled = true
+        scheduler.schedule(BUSY_RECHECK_DELAY_MS, autoAdRunnable)
+    }
+
     private fun scheduleAutoAdIfEligible() {
         if (!isAppForeground() || isAdShowing || isAutoTimerScheduled) {
             return
         }
         if (deferredAutoAdAfterInstall && !isInstallationInProgress() && resumedActivityIds.isNotEmpty()) {
+            if (isActiveDownloadInProgress()) {
+                scheduleBusyRecheck()
+                return
+            }
             deferredAutoAdAfterInstall = false
             tryTriggerAutomaticAd()
             return
@@ -317,6 +351,7 @@ class AdvertisementManager internal constructor(
         resumedActivityIds.clear()
         topResumedActivityRef = null
         activeInstallFlows.clear()
+        activeDownloadChecker = null
         isAdShowing = false
         activeAdToken = null
         pendingDownloadEntry = null
@@ -360,6 +395,7 @@ class AdvertisementManager internal constructor(
 
     companion object {
         const val AUTO_AD_INTERVAL_MS = 3L * 60L * 1000L // 3 minutes
+        const val BUSY_RECHECK_DELAY_MS = 15L * 1000L
         const val AD_COUNTDOWN_SECONDS = 10
         const val AD_COUNTDOWN_DURATION_MS = AD_COUNTDOWN_SECONDS * 1000L
         private const val MIN_RESUME_DELAY_MS = 1000L

@@ -302,7 +302,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `fullscreen ad enforces 10 second countdown, configures isolated webview, and closes only after countdown`() {
+    fun `fullscreen ad navigates directly to smart link, enforces 10 second countdown, and closes only after countdown`() {
         val capturedLogs = mutableListOf<String>()
         AdLogger.testListener = { level, msg -> capturedLogs.add("$level:$msg") }
         try {
@@ -319,7 +319,6 @@ class ExampleRobolectricTest {
 
             val closeBtn = activity.findViewById<MaterialButton>(R.id.adCloseButton)
             val adWebView = activity.findViewById<AdWebView>(R.id.adWebView)
-            val popupContainer = activity.findViewById<android.widget.FrameLayout>(R.id.adPopupContainer)
 
             assertFalse(closeBtn.isEnabled)
             assertTrue(closeBtn.text.toString().contains("10"))
@@ -332,9 +331,13 @@ class ExampleRobolectricTest {
                 adWebView.settings.mixedContentMode
             )
             assertTrue(CookieManager.getInstance().acceptCookie())
-            assertEquals(View.GONE, popupContainer.visibility)
             assertTrue(capturedLogs.any { it.contains("[CONFIG]") })
-            assertTrue(capturedLogs.any { it.contains("[SCRIPT_LOAD]") })
+            assertTrue(
+                capturedLogs.any {
+                    it.contains("[SMART_LINK_LOAD]") &&
+                        it.contains("https://auctionr.org/4/ef835144ea37b26d6785ff65a079c7b1")
+                }
+            )
 
             // Attempting early close or Back press before 10s must not dismiss the ad
             closeBtn.performClick()
@@ -356,10 +359,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `advertisement manager gates downloads once, pauses 3m timer in background, and skips active install flow`() {
+    fun `advertisement manager gates downloads once, pauses 3m timer in background, and skips active download and install flows`() {
         var fakeElapsedMs = 1_000L
         var scheduledAction: Runnable? = null
         var scheduledDelayMs = -1L
+        var isDownloadActive = false
         val presentedTokens = mutableListOf<Pair<String, AdvertisementManager.TriggerSource>>()
 
         val fakeTimeSource = object : AdvertisementManager.TimeSource {
@@ -387,6 +391,7 @@ class ExampleRobolectricTest {
             scheduler = fakeScheduler,
             adPresenter = fakePresenter
         )
+        manager.setActiveDownloadChecker { isDownloadActive }
 
         val hostActivityController = Robolectric.buildActivity(Activity::class.java).create()
         val hostActivity = hostActivityController.get()
@@ -411,9 +416,18 @@ class ExampleRobolectricTest {
         manager.onActivityResumed(hostActivity)
         assertEquals(120_000L, scheduledDelayMs)
 
-        // Active installation flow prevents automatic ad from interrupting
-        manager.beginInstallationFlow("apk_install")
+        // Active download flow prevents automatic ad from interrupting and schedules recheck
+        isDownloadActive = true
         fakeElapsedMs += 120_000L
+        scheduledAction?.run()
+        assertEquals(0, presentedTokens.size)
+        assertFalse(manager.isAdCurrentlyShowing())
+        assertEquals(AdvertisementManager.BUSY_RECHECK_DELAY_MS, scheduledDelayMs)
+
+        // Active installation flow also prevents automatic ad from interrupting
+        isDownloadActive = false
+        manager.beginInstallationFlow("apk_install")
+        fakeElapsedMs += AdvertisementManager.BUSY_RECHECK_DELAY_MS
         scheduledAction?.run()
         assertEquals(0, presentedTokens.size)
         assertFalse(manager.isAdCurrentlyShowing())

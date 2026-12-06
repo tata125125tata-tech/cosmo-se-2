@@ -897,20 +897,15 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `test 18 ad webview loads exact sufae script allows https redirects and blocks direct downloads`() {
-        val html = AdWebView.buildAdHtml()
-        assertTrue(html.contains("<!DOCTYPE html>"))
-        assertTrue(html.contains("<div id=\"ad-root\"></div>"))
-        assertTrue(
-            html.contains(
-                "<script data-cfasync=\"false\" src=\"https://sufae.com/1/e2cde26559829a434a38854fe801ce79\"></script>"
-            )
+    fun `test 18 smart link ad webview configures auctionr destination allows https redirects and blocks direct downloads`() {
+        assertEquals(
+            "https://auctionr.org/4/ef835144ea37b26d6785ff65a079c7b1",
+            AdWebView.SMART_LINK_URL
         )
-        assertEquals("https://cosmo-game.pages.dev/", AdWebView.AD_PUBLISHER_BASE_URL)
         assertEquals(180_000L, AdvertisementManager.AUTO_AD_INTERVAL_MS)
         assertEquals(10, AdvertisementManager.AD_COUNTDOWN_SECONDS)
 
-        assertTrue(AdWebView.isPermittedAdNavigationUrl("https://sufae.com/1/e2cde26559829a434a38854fe801ce79"))
+        assertTrue(AdWebView.isPermittedAdNavigationUrl(AdWebView.SMART_LINK_URL))
         assertTrue(AdWebView.isPermittedAdNavigationUrl("https://redirect.example.com/offer?id=99"))
         assertTrue(AdWebView.isPermittedAdNavigationUrl("about:blank"))
 
