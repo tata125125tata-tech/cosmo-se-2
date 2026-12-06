@@ -6,6 +6,7 @@
     <!-- Bottom Navigation -->
     <string name="nav_store">Store</string>
     <string name="nav_downloads">Downloads</string>
+    <string name="nav_videos">Videos</string>
     <string name="nav_browser">Browser</string>
     <string name="nav_settings">Settings</string>
 
@@ -32,10 +33,12 @@
     <string name="action_cancel">Cancel</string>
     <string name="blocked_insecure_url">Blocked non-HTTPS or unsupported link for security.</string>
 
-    <!-- Floating Ad Browser -->
+    <!-- Floating & Full-Screen Native Ad Browser -->
     <string name="ad_browser_title">Sponsored Link</string>
+    <string name="ad_fullscreen_label">Sponsored</string>
     <string name="ad_close_countdown">Close (%1$ds)</string>
     <string name="ad_close_ready">Close</string>
+    <string name="ad_error_message">Unable to load sponsored content right now. You can retry or close once the countdown finishes.</string>
 
     <!-- Downloads -->
     <string name="downloads_title">Downloads</string>
@@ -172,4 +175,59 @@
     <string name="settings_licenses_body">Built with AndroidX (AppCompat, Material Components, ConstraintLayout, RecyclerView, SwipeRefreshLayout, WebKit, Room, WorkManager, Core SplashScreen), Kotlin Coroutines, Firebase Messaging, and Coil (Apache License 2.0).</string>
     <string name="settings_privacy_title">Privacy Policy</string>
     <string name="settings_privacy_body">COSMO GAME STORE stores download metadata and preferences locally on your device using Room Database and SharedPreferences. Web pages and downloads are fetched directly over HTTPS from the store and its download hosts without third-party analytics SDKs.</string>
+
+    <!-- Cosmo Videos & Video Downloads -->
+    <string name="videos_title">Cosmo Videos</string>
+    <string name="videos_search_hint">Search video titles…</string>
+    <string name="videos_sort_recent">Recent</string>
+    <string name="videos_sort_popular">Popular</string>
+    <string name="videos_category_all">All</string>
+    <string name="videos_empty_title">No videos available</string>
+    <string name="videos_empty_subtitle">Try another title search or pull down to refresh.</string>
+    <string name="videos_error_title">Unable to load videos</string>
+    <string name="videos_error_message">Check your internet connection and tap Retry to reload videos.</string>
+    <string name="videos_loading_more">Loading more videos…</string>
+    <string name="videos_age_verify_badge">Age Verify</string>
+    <string name="videos_age_notice_title">Age Verification (18+)</string>
+    <string name="videos_age_notice_message">\"%1$s\" is marked as 18+ age-restricted content.\n\nPlease confirm you are 18 or older to continue. Users under 18 cannot watch or download this video.</string>
+    <string name="videos_age_notice_message_untitled">This video is marked as 18+ age-restricted content.\n\nPlease confirm you are 18 or older to continue. Users under 18 cannot watch or download this video.</string>
+    <string name="videos_age_confirm_18_plus">I\'m 18+ (Confirm)</string>
+    <string name="videos_age_under_18">I\'m Under 18 (Go Back)</string>
+    <string name="videos_age_underage_blocked">Restricted content: playback and downloads are disabled for users under 18.</string>
+    <string name="videos_age_restored_banner">Restricted notice acknowledged • Age-restricted videos stay locked</string>
+    <string name="videos_age_underage_banner">Under-18 mode active • Restricted playback &amp; downloads blocked</string>
+    <string name="videos_age_dialog_restored_note">Notice previously acknowledged on this device. Confirmation is still required each time before viewing.</string>
+    <string name="action_go_back">Go Back</string>
+    <string name="videos_views_format">%1$s views</string>
+    <string name="videos_likes_format">%1$s</string>
+    <string name="videos_related_title">Recommended Videos</string>
+    <string name="videos_no_description">No description provided for this video.</string>
+    <string name="videos_download_action">Download</string>
+    <string name="videos_download_checking">Checking downloadable media URL…</string>
+    <string name="videos_download_unavailable">Download Unavailable</string>
+    <string name="videos_download_unavailable_reason">Direct download is unavailable or not authorized for this video.</string>
+    <string name="videos_download_started">Downloading %1$s</string>
+    <string name="videos_download_saved_gallery">Saved to %1$s</string>
+    <string name="videos_download_html_blocked">Server returned a web page instead of a downloadable video file.</string>
+    <string name="videos_player_speed">Speed</string>
+    <string name="videos_player_speed_value">%1$sx</string>
+    <string name="videos_player_error">Unable to play this video right now.</string>
+    <string name="videos_cd_thumbnail">Video thumbnail</string>
+    <string name="videos_cd_fullscreen">Toggle fullscreen</string>
+    <string name="videos_cd_like">Like video</string>
+    <string name="videos_cd_speed">Playback speed</string>
+    <string name="videos_cd_clear_search">Clear search</string>
+
+    <string name="downloads_tab_apps">Apps &amp; APK</string>
+    <string name="downloads_tab_videos">Videos</string>
+    <string name="video_downloads_summary_format">%1$d active • %2$d completed • %3$s</string>
+    <string name="video_downloads_empty_title">No video downloads yet</string>
+    <string name="video_downloads_empty_subtitle">Tap Download on any downloadable video in Cosmo Videos to save it here.</string>
+    <string name="action_play_video">Open Video</string>
+    <string name="video_open_error">No compatible video player app was found on this device.</string>
+    <string name="video_notif_channel_name">Video Downloads</string>
+    <string name="video_notif_channel_desc">Download completion alerts for Cosmo Videos</string>
+    <string name="video_notif_completed_text">%1$s video download finished.</string>
+    <string name="video_notif_saved_gallery_text">Saved to %1$s</string>
+    <string name="video_notif_failed_text">%1$s video download failed.</string>
 </resources>

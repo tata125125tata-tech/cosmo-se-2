@@ -32,6 +32,45 @@
     </com.google.android.material.appbar.MaterialToolbar>
 
     <LinearLayout
+        android:id="@+id/downloadsSectionBar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="@color/cosmo_surface"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/downloadsToolbar">
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/downloadsSectionToggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:checkedButton="@+id/tabAppsButton"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tabAppsButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="@string/downloads_tab_apps" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tabVideosButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="@string/downloads_tab_videos" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/downloadsHeaderPanel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -41,7 +80,7 @@
         android:paddingBottom="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/downloadsToolbar">
+        app:layout_constraintTop_toBottomOf="@id/downloadsSectionBar">
 
         <TextView
             android:id="@+id/downloadsSummaryText"
@@ -165,6 +204,16 @@
             </LinearLayout>
         </FrameLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <androidx.fragment.app.FragmentContainerView
+        android:id="@+id/videoDownloadsContainer"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/downloadsBottomNavigation"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/downloadsSectionBar" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/downloadsBottomNavigation"

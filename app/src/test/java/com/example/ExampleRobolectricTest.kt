@@ -1,21 +1,443 @@
 package com.example
 
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.provider.MediaStore
+import android.view.View
+import android.widget.ImageButton
+import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import com.example.ad.AdWebView
+import com.example.ad.AdvertisementManager
+import com.example.ad.FullScreenAdActivity
+import com.example.download.VideoDownloadManager
+import com.example.download.VideoDownloadRecord
+import com.example.download.VideoDownloadStatus
+import com.example.download.VideoMediaStoreSaver
+import com.example.model.Video
+import com.example.repository.AgeVerifyPreferences
+import com.example.ui.VideoWatchActivity
+import com.google.android.material.button.MaterialButton
+import android.app.Activity
+import android.webkit.CookieManager
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        AgeVerifyPreferences.clearForTesting(context)
+        AdvertisementManager.getInstance(context).resetForTesting()
+        VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
+    }
+
+    @After
+    fun tearDown() {
+        AgeVerifyPreferences.clearForTesting(context)
+        AdvertisementManager.getInstance(context).resetForTesting()
+        VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
+    }
+
     @Test
     fun `read string from context`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val appName = context.getString(R.string.app_name)
-        assertEquals("COSMO GAME STORE", appName)
+        assertEquals("COSMO GAME STORE", context.getString(R.string.app_name))
+    }
+
+    @Test
+    fun `age notice state persists across simulated restart and never unlocks restricted videos`() = runBlocking {
+        // Persist notice displayed and acknowledgement choice
+        AgeVerifyPreferences.markNoticeDisplayed(context, 42L)
+        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = true, videoId = 42L)
+
+        // Tamper with every preference flag to simulate persistence abuse
+        context.getSharedPreferences("cosmo_age_verify_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("age_notice_displayed", true)
+            .putBoolean("age_notice_acknowledged", true)
+            .putBoolean("is_adult", true)
+            .putBoolean("age_verified", true)
+            .putBoolean("unlock_restricted", true)
+            .apply()
+
+        // Re-read preferences (simulating app restart)
+        val restored = AgeVerifyPreferences.getSnapshot(context)
+        assertTrue(restored.noticeDisplayed)
+        assertTrue(restored.noticeAcknowledged)
+        assertEquals(AgeVerifyPreferences.NoticeUiState.ADULT_NOTICE_ACKNOWLEDGED, restored.lastUiState)
+        assertEquals(42L, restored.lastVideoId)
+
+        // Persisted state MUST NEVER authorize playback or download
+        assertFalse(restored.canUnlockRestrictedPlayback)
+        assertFalse(AgeVerifyPreferences.canUnlockRestrictedPlayback(context))
+
+        val restrictedVideo = sampleVideo(
+            id = 42L,
+            title = "Restricted Clip",
+            isAdult = true,
+            requiresAgeVerification = true
+        )
+
+        // Unverified launch into VideoWatchActivity must immediately finish() even when prefs say acknowledged
+        val watchIntent = VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
+        val controller = Robolectric.buildActivity(VideoWatchActivity::class.java, watchIntent).create()
+        assertTrue(controller.get().isFinishing)
+
+        // Unverified VideoDownloadManager request must remain blocked
+        val manager = VideoDownloadManager.getInstance(context)
+        val dlResult = manager.inspectAndEnqueueVideoDownload(restrictedVideo)
+        assertTrue(dlResult is VideoDownloadManager.EnqueueResult.Unavailable)
+    }
+
+    @Test
+    fun `watch page toggles landscape fullscreen, restores portrait, hides empty fields, and gates small download button`() {
+        val embedOnlyVideo = sampleVideo(
+            id = 501L,
+            title = "",
+            description = "",
+            videoUrl = null,
+            embedUrl = "https://player.example.com/embed/501"
+        )
+        val controller = Robolectric.buildActivity(
+            VideoWatchActivity::class.java,
+            VideoWatchActivity.createIntent(context, embedOnlyVideo)
+        ).create().start().resume()
+        val activity = controller.get()
+
+        val titleView = activity.findViewById<TextView>(R.id.watchTitleText)
+        val descView = activity.findViewById<TextView>(R.id.watchDescriptionText)
+        val downloadBtn = activity.findViewById<MaterialButton>(R.id.watchDownloadButton)
+        val fullscreenBtn = activity.findViewById<ImageButton>(R.id.watchFullscreenButton)
+        val detailsScroll = activity.findViewById<NestedScrollView>(R.id.watchDetailsScroll)
+
+        // Title and description are hidden when blank; small download button is disabled for embed-only videos
+        assertEquals(View.GONE, titleView.visibility)
+        assertEquals(View.GONE, descView.visibility)
+        assertFalse(downloadBtn.isEnabled)
+        assertTrue(downloadBtn.alpha < 0.5f)
+        assertEquals(View.VISIBLE, detailsScroll.visibility)
+
+        // Enter fullscreen -> landscape orientation and details hidden
+        fullscreenBtn.performClick()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+        assertEquals(View.GONE, detailsScroll.visibility)
+
+        // Exit fullscreen -> portrait orientation restored and details visible again
+        fullscreenBtn.performClick()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
+        assertEquals(View.VISIBLE, detailsScroll.visibility)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `watch page enables small download button only for authorized direct media url`() {
+        val directVideo = sampleVideo(
+            id = 502L,
+            title = "Cosmo Gameplay HD",
+            description = "Official gameplay showcase.",
+            videoUrl = "https://cdn.example.com/media/cosmo_502.mp4",
+            embedUrl = null
+        )
+        val controller = Robolectric.buildActivity(
+            VideoWatchActivity::class.java,
+            VideoWatchActivity.createIntent(context, directVideo)
+        ).create().start().resume()
+        val activity = controller.get()
+
+        val titleView = activity.findViewById<TextView>(R.id.watchTitleText)
+        val descView = activity.findViewById<TextView>(R.id.watchDescriptionText)
+        val downloadBtn = activity.findViewById<MaterialButton>(R.id.watchDownloadButton)
+
+        assertEquals(View.VISIBLE, titleView.visibility)
+        assertEquals("Cosmo Gameplay HD", titleView.text.toString())
+        assertEquals(View.VISIBLE, descView.visibility)
+        assertEquals("Official gameplay showcase.", descView.text.toString())
+        assertTrue(downloadBtn.isEnabled)
+        assertEquals(1.0f, downloadBtn.alpha, 0.01f)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `completed download saves to Movies CosmoVideos via MediaStore without duplicates and skips incomplete files`() {
+        val tempDir = createTempDirectory("cosmo_media_save_test").toFile()
+        try {
+            val emptyFile = File(tempDir, "broken.mp4").apply { createNewFile() }
+            val failedSave = VideoMediaStoreSaver.saveCompletedVideoToGallery(
+                context = context,
+                sourceFile = emptyFile,
+                desiredFileName = "broken.mp4",
+                mimeType = "video/mp4"
+            )
+            assertFalse(failedSave.success)
+
+            val validFile = File(tempDir, "cosmo_gameplay.mp4").apply {
+                writeBytes(ByteArray(1024) { 7 })
+            }
+            val firstSave = VideoMediaStoreSaver.saveCompletedVideoToGallery(
+                context = context,
+                sourceFile = validFile,
+                desiredFileName = "cosmo_gameplay.mp4",
+                mimeType = "video/mp4"
+            )
+            assertTrue(firstSave.success)
+            assertNotNull(firstSave.mediaUriString)
+            assertEquals("Movies/CosmoVideos/cosmo_gameplay.mp4", firstSave.displayPath)
+
+            // Verify incomplete download transitions in VideoDownloadManager never trigger gallery save
+            val manager = VideoDownloadManager.getInstance(context)
+            val incompleteRecord = VideoDownloadRecord(
+                id = "rec-incomplete",
+                videoId = 700L,
+                title = "Downloading Item",
+                thumbnailUrl = null,
+                downloadUrl = "https://cdn.example.com/700.mp4",
+                fileName = "cosmo_gameplay.mp4",
+                localFilePath = validFile.absolutePath,
+                mimeType = "video/mp4",
+                status = VideoDownloadStatus.FAILED
+            )
+            val failedFinal = manager.finalizeRecordTransition(
+                previous = incompleteRecord.copy(status = VideoDownloadStatus.RUNNING),
+                updated = incompleteRecord
+            )
+            assertFalse(failedFinal.isSavedToGallery)
+            assertNull(failedFinal.galleryUri)
+
+            // Verify completed record invokes auto-save once and subsequent calls avoid duplicates
+            var saverCallCount = 0
+            VideoDownloadManager.gallerySaver = { ctx, file, name, mime ->
+                saverCallCount++
+                VideoMediaStoreSaver.saveCompletedVideoToGallery(ctx, file, name, mime)
+            }
+
+            val completedRecord = incompleteRecord.copy(
+                id = "rec-complete",
+                status = VideoDownloadStatus.SUCCESSFUL,
+                bytesDownloaded = 1024L,
+                bytesTotal = 1024L
+            )
+            val finalizedOnce = manager.finalizeRecordTransition(
+                previous = completedRecord.copy(status = VideoDownloadStatus.RUNNING),
+                updated = completedRecord
+            )
+            assertTrue(finalizedOnce.isSavedToGallery)
+            assertEquals("Movies/CosmoVideos/cosmo_gameplay.mp4", finalizedOnce.galleryDisplayPath)
+            assertEquals(1, saverCallCount)
+
+            // Re-running transition on an already-saved record must not re-insert into MediaStore
+            val finalizedTwice = manager.finalizeRecordTransition(
+                previous = finalizedOnce,
+                updated = finalizedOnce
+            )
+            assertEquals(finalizedOnce.galleryUri, finalizedTwice.galleryUri)
+            assertEquals(1, saverCallCount)
+
+            // Confirm MediaStore only holds one non-pending entry for cosmo_gameplay.mp4
+            val countCursor = context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Video.Media._ID),
+                "${MediaStore.Video.Media.DISPLAY_NAME} = ?",
+                arrayOf("cosmo_gameplay.mp4"),
+                null
+            )
+            countCursor.use { cursor ->
+                assertEquals(1, cursor?.count ?: 0)
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun sampleVideo(
+        id: Long,
+        title: String,
+        description: String = "",
+        videoUrl: String? = "https://cdn.example.com/media/$id.mp4",
+        embedUrl: String? = null,
+        isAdult: Boolean = false,
+        requiresAgeVerification: Boolean = false
+    ): Video {
+        return Video(
+            id = id,
+            categoryId = 10L,
+            categoryName = "Gameplay",
+            title = title,
+            description = description,
+            coverUrl = "https://cdn.example.com/thumb/$id.jpg",
+            videoUrl = videoUrl,
+            embedUrl = embedUrl,
+            explicitDownloadUrl = null,
+            isDownloadAllowed = true,
+            durationSeconds = 90L,
+            durationText = "01:30",
+            tagsRaw = "cosmo,gameplay",
+            views = 1200L,
+            likes = 55L,
+            createdAt = "2026-12-05 12:00:00",
+            isAdult = isAdult,
+            requiresAgeVerification = requiresAgeVerification
+        )
+    }
+
+    @Test
+    fun `fullscreen ad enforces 10 second countdown, configures isolated webview, and closes only after countdown`() {
+        val intent = FullScreenAdActivity.createIntent(
+            context = context,
+            requestToken = "test-token-10s",
+            triggerSource = AdvertisementManager.TriggerSource.DOWNLOAD
+        )
+        val controller = Robolectric.buildActivity(FullScreenAdActivity::class.java, intent)
+            .create()
+            .start()
+            .resume()
+        val activity = controller.get()
+
+        val closeBtn = activity.findViewById<MaterialButton>(R.id.adCloseButton)
+        val adWebView = activity.findViewById<AdWebView>(R.id.adWebView)
+
+        assertFalse(closeBtn.isEnabled)
+        assertTrue(closeBtn.text.toString().contains("10"))
+        assertTrue(adWebView.settings.javaScriptEnabled)
+        assertTrue(adWebView.settings.domStorageEnabled)
+        assertTrue(CookieManager.getInstance().acceptCookie())
+
+        // Attempting early close or Back press before 10s must not dismiss the ad
+        closeBtn.performClick()
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertFalse(activity.isFinishing)
+
+        // Complete 10s countdown -> Close becomes enabled
+        activity.completeCountdownForTesting()
+        assertTrue(closeBtn.isEnabled)
+        assertEquals(context.getString(R.string.ad_close_ready), closeBtn.text.toString())
+
+        closeBtn.performClick()
+        assertTrue(activity.isFinishing)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `advertisement manager gates downloads once, pauses 3m timer in background, and skips active install flow`() {
+        var fakeElapsedMs = 1_000L
+        var scheduledAction: Runnable? = null
+        var scheduledDelayMs = -1L
+        val presentedTokens = mutableListOf<Pair<String, AdvertisementManager.TriggerSource>>()
+
+        val fakeTimeSource = object : AdvertisementManager.TimeSource {
+            override fun elapsedRealtimeMs(): Long = fakeElapsedMs
+        }
+        val fakeScheduler = object : AdvertisementManager.TimerScheduler {
+            override fun schedule(delayMs: Long, action: Runnable) {
+                scheduledDelayMs = delayMs
+                scheduledAction = action
+            }
+
+            override fun cancel(action: Runnable) {
+                if (scheduledAction === action) {
+                    scheduledAction = null
+                }
+            }
+        }
+        val fakePresenter = AdvertisementManager.AdPresenter { _, token, source ->
+            presentedTokens.add(token to source)
+            true
+        }
+
+        val manager = AdvertisementManager(
+            timeSource = fakeTimeSource,
+            scheduler = fakeScheduler,
+            adPresenter = fakePresenter
+        )
+
+        val hostActivityController = Robolectric.buildActivity(Activity::class.java).create()
+        val hostActivity = hostActivityController.get()
+
+        // Move app to foreground -> schedules 3-minute timer (180,000 ms)
+        manager.onActivityStarted(hostActivity)
+        manager.onActivityResumed(hostActivity)
+        assertTrue(manager.isAppForeground())
+        assertEquals(180_000L, scheduledDelayMs)
+        assertNotNull(scheduledAction)
+
+        // Advance 60 seconds in foreground then move app to background -> pauses timer with 120,000 ms left
+        fakeElapsedMs += 60_000L
+        manager.onActivityPaused(hostActivity)
+        manager.onActivityStopped(hostActivity)
+        assertFalse(manager.isAppForeground())
+        assertNull(scheduledAction)
+        assertEquals(120_000L, manager.getRemainingIntervalMs())
+
+        // Return to foreground -> resumes remaining 120,000 ms
+        manager.onActivityStarted(hostActivity)
+        manager.onActivityResumed(hostActivity)
+        assertEquals(120_000L, scheduledDelayMs)
+
+        // Active installation flow prevents automatic ad from interrupting
+        manager.beginInstallationFlow("apk_install")
+        fakeElapsedMs += 120_000L
+        scheduledAction?.run()
+        assertEquals(0, presentedTokens.size)
+        assertFalse(manager.isAdCurrentlyShowing())
+
+        // Ending installation flow triggers the deferred automatic ad cleanly
+        manager.endInstallationFlow("apk_install")
+        assertEquals(1, presentedTokens.size)
+        assertEquals(AdvertisementManager.TriggerSource.AUTOMATIC_INTERVAL, presentedTokens[0].second)
+        assertTrue(manager.isAdCurrentlyShowing())
+        manager.onAdClosed(presentedTokens[0].first, countdownCompleted = true)
+        assertFalse(manager.isAdCurrentlyShowing())
+
+        // Download trigger opens single ad, blocks duplicate rapid click, and preserves original download URL/headers
+        val originalPayload = CosmoWebViewHelper.DownloadRequestPayload(
+            url = "https://cdn.example.com/releases/cosmo-game-v2.apk?token=xyz",
+            userAgent = "CosmoStore/1.0",
+            contentDisposition = "attachment; filename=\"cosmo-game-v2.apk\"",
+            mimeType = "application/vnd.android.package-archive",
+            cookies = "session=abc123"
+        )
+        var resumedPayload: CosmoWebViewHelper.DownloadRequestPayload? = null
+        var downloadTriggerCount = 0
+
+        manager.runWithDownloadAd(hostActivity) {
+            downloadTriggerCount++
+            resumedPayload = originalPayload
+        }
+        // Rapid duplicate tap while ad is active must not open another ad or fire second download
+        manager.runWithDownloadAd(hostActivity) {
+            downloadTriggerCount++
+        }
+
+        assertEquals(2, presentedTokens.size)
+        assertEquals(AdvertisementManager.TriggerSource.DOWNLOAD, presentedTokens[1].second)
+        assertEquals(0, downloadTriggerCount)
+
+        // Closing after countdown completes resumes exact original payload once
+        manager.onAdClosed(presentedTokens[1].first, countdownCompleted = true)
+        assertEquals(1, downloadTriggerCount)
+        assertEquals(originalPayload, resumedPayload)
+
+        hostActivityController.destroy()
     }
 }

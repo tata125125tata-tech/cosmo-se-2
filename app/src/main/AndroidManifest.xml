@@ -67,6 +67,25 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.CosmoGameStore" />
 
+        <activity
+            android:name=".ui.VideosActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CosmoGameStore" />
+
+        <activity
+            android:name=".ui.VideoWatchActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/Theme.CosmoGameStore" />
+
+        <activity
+            android:name=".ad.FullScreenAdActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CosmoGameStore" />
+
         <service
             android:name=".CosmoFirebaseMessagingService"
             android:exported="false">

@@ -17,10 +17,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.ad.AdvertisementManager
 import com.example.databinding.ActivityDownloadsBinding
+import com.example.download.VideoDownloadManager
+import com.example.download.VideoDownloadStatus
+import com.example.ui.VideoDownloadsFragment
+import com.example.ui.VideosActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,13 +34,16 @@ class DownloadActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityDownloadsBinding
     private lateinit var downloadHelper: DownloadManagerHelper
+    private lateinit var videoDownloadManager: VideoDownloadManager
     private lateinit var adapter: DownloadAdapter
 
     private var activeFilter: FilterTab = FilterTab.ALL
+    private var activeSection: String = TAB_APPS
     private var latestDownloads: List<DownloadItem> = emptyList()
     private var pendingInstallItem: DownloadItem? = null
     private var pendingExtractedXapk: XapkInstaller.ExtractedXapk? = null
     private var pendingHighlightDownloadId: Long = -1L
+    private var isXapkFlowActive: Boolean = false
 
     private enum class FilterTab {
         ALL, ACTIVE, COMPLETED, FAILED
@@ -47,6 +56,11 @@ class DownloadActivity : AppCompatActivity() {
         pendingInstallItem = null
         if (pending != null && InstallHelper.canRequestPackageInstalls(this)) {
             triggerInstall(pending)
+        } else {
+            AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
+            if (!isXapkFlowActive) {
+                AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_XAPK)
+            }
         }
     }
 
@@ -61,6 +75,8 @@ class DownloadActivity : AppCompatActivity() {
             } else {
                 proceedWithXapkApksOnly(extracted)
             }
+        } else {
+            finishXapkInstallFlow()
         }
     }
 
@@ -75,6 +91,8 @@ class DownloadActivity : AppCompatActivity() {
         }
         if (extracted != null) {
             handleExtractedXapkInstallation(extracted)
+        } else {
+            finishXapkInstallFlow()
         }
     }
 
@@ -86,34 +104,64 @@ class DownloadActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         downloadHelper = DownloadManagerHelper.getInstance(this)
+        videoDownloadManager = VideoDownloadManager.getInstance(this)
         pendingHighlightDownloadId = intent.getLongExtra(EXTRA_HIGHLIGHT_DOWNLOAD_ID, -1L)
+        activeSection = savedInstanceState?.getString(STATE_ACTIVE_SECTION)
+            ?: intent.getStringExtra(EXTRA_INITIAL_TAB)
+            ?: TAB_APPS
 
         applyWindowInsets()
+        setupSectionTabs()
         setupRecyclerView()
         setupFiltersAndActions()
         setupBottomNavigation()
         setupBackNavigation()
         observeDownloads()
+
+        showSection(activeSection)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ACTIVE_SECTION, activeSection)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val requestedTab = intent.getStringExtra(EXTRA_INITIAL_TAB)
         val highlightId = intent.getLongExtra(EXTRA_HIGHLIGHT_DOWNLOAD_ID, -1L)
         if (highlightId > 0L) {
+            showSection(TAB_APPS)
             pendingHighlightDownloadId = highlightId
             activeFilter = FilterTab.ALL
             binding.chipAll.isChecked = true
             renderFilteredList()
+        } else if (requestedTab == TAB_VIDEOS || requestedTab == TAB_APPS) {
+            showSection(requestedTab)
         }
     }
 
     override fun onResume() {
         super.onResume()
         downloadHelper.refreshDownloads()
+        videoDownloadManager.refreshDownloads()
+        if (pendingInstallItem == null) {
+            AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
+        }
+        if (!isXapkFlowActive && pendingExtractedXapk == null) {
+            AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_XAPK)
+        }
         if (binding.downloadsBottomNavigation.selectedItemId != R.id.nav_downloads) {
             binding.downloadsBottomNavigation.selectedItemId = R.id.nav_downloads
         }
+    }
+
+    override fun onDestroy() {
+        val adManager = AdvertisementManager.getInstance(this)
+        adManager.endInstallationFlow(INSTALL_FLOW_APK)
+        adManager.endInstallationFlow(INSTALL_FLOW_XAPK)
+        super.onDestroy()
     }
 
     private fun applyWindowInsets() {
@@ -137,14 +185,16 @@ class DownloadActivity : AppCompatActivity() {
                 downloadHelper.cancelDownload(item.id)
             },
             onRetry = { item ->
-                lifecycleScope.launch {
-                    val result = downloadHelper.retryDownload(item.id)
-                    if (result is DownloadManagerHelper.EnqueueResult.Unsupported) {
-                        Snackbar.make(
-                            binding.downloadsRoot,
-                            result.reason,
-                            Snackbar.LENGTH_LONG
-                        ).setAnchorView(binding.downloadsBottomNavigation).show()
+                AdvertisementManager.getInstance(this).runWithDownloadAd(this) {
+                    lifecycleScope.launch {
+                        val result = downloadHelper.retryDownload(item.id)
+                        if (result is DownloadManagerHelper.EnqueueResult.Unsupported) {
+                            Snackbar.make(
+                                binding.downloadsRoot,
+                                result.reason,
+                                Snackbar.LENGTH_LONG
+                            ).setAnchorView(binding.downloadsBottomNavigation).show()
+                        }
                     }
                 }
             },
@@ -194,20 +244,57 @@ class DownloadActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupSectionTabs() {
+        binding.downloadsSectionToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val nextTab = if (checkedId == R.id.tabVideosButton) TAB_VIDEOS else TAB_APPS
+            if (nextTab != activeSection) {
+                showSection(nextTab)
+            }
+        }
+    }
+
+    private fun showSection(section: String) {
+        activeSection = if (section == TAB_VIDEOS) TAB_VIDEOS else TAB_APPS
+        val showingVideos = activeSection == TAB_VIDEOS
+
+        val expectedButton = if (showingVideos) R.id.tabVideosButton else R.id.tabAppsButton
+        if (binding.downloadsSectionToggle.checkedButtonId != expectedButton) {
+            binding.downloadsSectionToggle.check(expectedButton)
+        }
+
+        binding.clearCompletedButton.visibility = if (showingVideos) View.GONE else View.VISIBLE
+        binding.downloadsHeaderPanel.visibility = if (showingVideos) View.GONE else View.VISIBLE
+        binding.downloadsSwipeRefresh.visibility = if (showingVideos) View.GONE else View.VISIBLE
+        binding.videoDownloadsContainer.visibility = if (showingVideos) View.VISIBLE else View.GONE
+
+        if (showingVideos && supportFragmentManager.findFragmentByTag(TAG_VIDEO_DOWNLOADS) == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.videoDownloadsContainer, VideoDownloadsFragment(), TAG_VIDEO_DOWNLOADS)
+                .commit()
+        }
+    }
+
     private fun observeDownloads() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                downloadHelper.downloads.collect { list ->
-                    latestDownloads = list
-                    updateSummary(list)
+                combine(downloadHelper.downloads, videoDownloadManager.downloads) { apps, videos ->
+                    apps to videos
+                }.collect { (apps, videos) ->
+                    latestDownloads = apps
+                    updateSummary(apps, videos.count {
+                        it.status == VideoDownloadStatus.PENDING ||
+                            it.status == VideoDownloadStatus.RUNNING ||
+                            it.status == VideoDownloadStatus.PAUSED
+                    })
                     renderFilteredList()
                 }
             }
         }
     }
 
-    private fun updateSummary(list: List<DownloadItem>) {
-        val activeCount = list.count {
+    private fun updateSummary(list: List<DownloadItem>, activeVideoDownloads: Int) {
+        val activeApps = list.count {
             it.status == DownloadStatus.PENDING ||
                 it.status == DownloadStatus.RUNNING ||
                 it.status == DownloadStatus.PAUSED
@@ -221,15 +308,16 @@ class DownloadActivity : AppCompatActivity() {
         )
         binding.downloadsSummaryText.text = getString(
             R.string.downloads_summary_format,
-            activeCount,
+            activeApps,
             completedCount,
             totalStorageStr
         )
 
+        val totalActiveBadge = activeApps + activeVideoDownloads
         val badge = binding.downloadsBottomNavigation.getOrCreateBadge(R.id.nav_downloads)
-        if (activeCount > 0) {
+        if (totalActiveBadge > 0) {
             badge.isVisible = true
-            badge.number = activeCount
+            badge.number = totalActiveBadge
         } else {
             badge.isVisible = false
         }
@@ -271,6 +359,7 @@ class DownloadActivity : AppCompatActivity() {
 
     private fun triggerInstall(item: DownloadItem) {
         if (!item.isFileAvailableOffline) {
+            AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
             showErrorDialog(getString(R.string.install_invalid_apk))
             return
         }
@@ -280,12 +369,15 @@ class DownloadActivity : AppCompatActivity() {
             return
         }
 
+        val adManager = AdvertisementManager.getInstance(this)
+        adManager.beginInstallationFlow(INSTALL_FLOW_APK)
         when (val result = InstallHelper.launchApkInstaller(this, item)) {
             is InstallHelper.InstallLaunchResult.Launched -> Unit
             is InstallHelper.InstallLaunchResult.NeedsUnknownAppPermission -> {
                 requestUnknownAppSources(item, result.settingsIntent)
             }
             is InstallHelper.InstallLaunchResult.Error -> {
+                adManager.endInstallationFlow(INSTALL_FLOW_APK)
                 showErrorDialog(result.message)
             }
         }
@@ -293,9 +385,13 @@ class DownloadActivity : AppCompatActivity() {
 
     private fun triggerXapkInstall(item: DownloadItem) {
         if (!InstallHelper.canRequestPackageInstalls(this)) {
+            AdvertisementManager.getInstance(this).beginInstallationFlow(INSTALL_FLOW_APK)
             requestUnknownAppSources(item, InstallHelper.createUnknownAppSourcesIntent(this))
             return
         }
+
+        isXapkFlowActive = true
+        AdvertisementManager.getInstance(this).beginInstallationFlow(INSTALL_FLOW_XAPK)
 
         val progressBar = Snackbar.make(
             binding.downloadsRoot,
@@ -313,6 +409,7 @@ class DownloadActivity : AppCompatActivity() {
                     handleExtractedXapkInstallation(prepared.extracted)
                 }
                 is XapkInstaller.PrepareResult.Error -> {
+                    finishXapkInstallFlow()
                     showErrorDialog(prepared.message)
                 }
             }
@@ -372,6 +469,11 @@ class DownloadActivity : AppCompatActivity() {
                                     }
                                     .setNegativeButton(R.string.action_cancel) { _, _ ->
                                         extracted.stagingDir.deleteRecursively()
+                                        finishXapkInstallFlow()
+                                    }
+                                    .setOnCancelListener {
+                                        extracted.stagingDir.deleteRecursively()
+                                        finishXapkInstallFlow()
                                     }
                                     .show()
                             }
@@ -383,10 +485,17 @@ class DownloadActivity : AppCompatActivity() {
                         .setNegativeButton(R.string.action_cancel) { _, _ ->
                             pendingExtractedXapk = null
                             extracted.stagingDir.deleteRecursively()
+                            finishXapkInstallFlow()
+                        }
+                        .setOnCancelListener {
+                            pendingExtractedXapk = null
+                            extracted.stagingDir.deleteRecursively()
+                            finishXapkInstallFlow()
                         }
                         .show()
                 }
                 is ObbManager.ObbInstallResult.Error -> {
+                    finishXapkInstallFlow()
                     showErrorDialog(obbResult.message)
                     extracted.stagingDir.deleteRecursively()
                 }
@@ -400,6 +509,7 @@ class DownloadActivity : AppCompatActivity() {
             extracted = extracted
         ) { success, message ->
             runOnUiThread {
+                finishXapkInstallFlow()
                 if (success) {
                     Snackbar.make(
                         binding.downloadsRoot,
@@ -422,10 +532,12 @@ class DownloadActivity : AppCompatActivity() {
                         startResult.settingsIntent
                     )
                 ) {
+                    finishXapkInstallFlow()
                     showErrorDialog(getString(R.string.install_launch_error, "Unable to open install permission settings."))
                 }
             }
             is XapkInstaller.SessionStartResult.Error -> {
+                finishXapkInstallFlow()
                 showErrorDialog(startResult.message)
             }
         }
@@ -444,13 +556,24 @@ class DownloadActivity : AppCompatActivity() {
                     )
                 ) {
                     pendingInstallItem = null
+                    AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
                     showErrorDialog(getString(R.string.install_launch_error, "Unable to open install permission settings."))
                 }
             }
             .setNegativeButton(R.string.action_cancel) { _, _ ->
                 pendingInstallItem = null
+                AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
+            }
+            .setOnCancelListener {
+                pendingInstallItem = null
+                AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_APK)
             }
             .show()
+    }
+
+    private fun finishXapkInstallFlow() {
+        isXapkFlowActive = false
+        AdvertisementManager.getInstance(this).endInstallationFlow(INSTALL_FLOW_XAPK)
     }
 
     private fun showErrorDialog(message: String) {
@@ -470,8 +593,8 @@ class DownloadActivity : AppCompatActivity() {
                     false
                 }
                 R.id.nav_downloads -> true
-                R.id.nav_browser -> {
-                    val intent = Intent(this, WebViewActivity::class.java).apply {
+                R.id.nav_videos -> {
+                    val intent = Intent(this, VideosActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     }
                     startActivity(intent)
@@ -512,5 +635,13 @@ class DownloadActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_HIGHLIGHT_DOWNLOAD_ID = "extra_highlight_download_id"
+        const val EXTRA_INITIAL_TAB = "extra_initial_tab"
+        const val TAB_APPS = "apps"
+        const val TAB_VIDEOS = "videos"
+
+        private const val STATE_ACTIVE_SECTION = "state_active_section"
+        private const val TAG_VIDEO_DOWNLOADS = "tag_video_downloads"
+        private const val INSTALL_FLOW_APK = "install_flow_apk"
+        private const val INSTALL_FLOW_XAPK = "install_flow_xapk"
     }
 }

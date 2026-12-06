@@ -18,9 +18,14 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.ad.AdvertisementManager
 import com.example.databinding.ActivityWebviewBinding
+import com.example.download.VideoDownloadManager
+import com.example.download.VideoDownloadStatus
+import com.example.ui.VideosActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class WebViewActivity : AppCompatActivity() {
@@ -70,9 +75,6 @@ class WebViewActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         binding.browserWebView.onResume()
-        if (binding.browserBottomNavigation.selectedItemId != R.id.nav_browser) {
-            binding.browserBottomNavigation.selectedItemId = R.id.nav_browser
-        }
         updateNavButtonsState()
     }
 
@@ -219,6 +221,12 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun handleBrowserDownload(payload: CosmoWebViewHelper.DownloadRequestPayload) {
+        AdvertisementManager.getInstance(this).runWithDownloadAd(this) {
+            proceedWithBrowserDownload(payload)
+        }
+    }
+
+    private fun proceedWithBrowserDownload(payload: CosmoWebViewHelper.DownloadRequestPayload) {
         requestNotificationPermissionIfNeeded()
         Snackbar.make(
             binding.webviewRoot,
@@ -272,7 +280,7 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun setupBottomNavigation() {
-        binding.browserBottomNavigation.selectedItemId = R.id.nav_browser
+        binding.browserBottomNavigation.menu.findItem(R.id.nav_store)?.isCheckable = false
         binding.browserBottomNavigation.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.nav_store -> {
@@ -283,7 +291,12 @@ class WebViewActivity : AppCompatActivity() {
                     openDownloadsActivity()
                     false
                 }
-                R.id.nav_browser -> true
+                R.id.nav_videos -> {
+                    startActivity(Intent(this, VideosActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    })
+                    false
+                }
                 R.id.nav_settings -> {
                     navigateToSettings()
                     false
@@ -333,14 +346,22 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun observeDownloadsBadge() {
+        val videoDownloadManager = VideoDownloadManager.getInstance(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                downloadHelper.downloads.collect { list ->
-                    val activeCount = list.count {
+                combine(downloadHelper.downloads, videoDownloadManager.downloads) { apps, videos ->
+                    val activeApps = apps.count {
                         it.status == DownloadStatus.PENDING ||
                             it.status == DownloadStatus.RUNNING ||
                             it.status == DownloadStatus.PAUSED
                     }
+                    val activeVideos = videos.count {
+                        it.status == VideoDownloadStatus.PENDING ||
+                            it.status == VideoDownloadStatus.RUNNING ||
+                            it.status == VideoDownloadStatus.PAUSED
+                    }
+                    activeApps + activeVideos
+                }.collect { activeCount ->
                     val badge = binding.browserBottomNavigation.getOrCreateBadge(R.id.nav_downloads)
                     if (activeCount > 0) {
                         badge.isVisible = true

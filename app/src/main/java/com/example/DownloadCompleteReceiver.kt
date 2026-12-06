@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.download.VideoDownloadManager
 
 class DownloadCompleteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -13,5 +14,8 @@ class DownloadCompleteReceiver : BroadcastReceiver() {
 
         val helper = DownloadManagerHelper.getInstance(context)
         helper.onSystemDownloadCompleted(downloadId)
+
+        val videoDownloadManager = VideoDownloadManager.getInstance(context)
+        videoDownloadManager.onSystemDownloadCompleted(downloadId)
     }
 }

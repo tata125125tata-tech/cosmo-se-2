@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/videoCard"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="3dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?attr/selectableItemBackground"
+    app:cardBackgroundColor="@color/cosmo_surface"
+    app:cardCornerRadius="6dp"
+    app:cardElevation="0dp"
+    app:strokeWidth="0dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/cosmo_surface_container">
+
+            <ImageView
+                android:id="@+id/videoThumbnailImage"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:contentDescription="@string/videos_cd_thumbnail"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_video_placeholder"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintDimensionRatio="16:9"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+
+            <TextView
+                android:id="@+id/videoAgeVerifyBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_margin="4dp"
+                android:background="#D9991B1B"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="1.5dp"
+                android:text="@string/videos_age_verify_badge"
+                android:textColor="@color/cosmo_white"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:layout_constraintStart_toStartOf="@id/videoThumbnailImage"
+                app:layout_constraintTop_toTopOf="@id/videoThumbnailImage"
+                tools:visibility="visible" />
+
+            <TextView
+                android:id="@+id/videoDurationBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_margin="4dp"
+                android:background="#B3111111"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="1.5dp"
+                android:textColor="@color/cosmo_white"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="@id/videoThumbnailImage"
+                app:layout_constraintEnd_toEndOf="@id/videoThumbnailImage"
+                tools:text="04:25"
+                tools:visibility="visible" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="6dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/videoTitleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:lineSpacingMultiplier="1.1"
+                android:maxLines="2"
+                android:minLines="2"
+                android:textColor="@color/cosmo_text_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                tools:text="Cosmo Racing Gameplay Trailer &amp; Guide" />
+
+            <TextView
+                android:id="@+id/videoMetaText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/cosmo_text_secondary"
+                android:textSize="10sp"
+                tools:text="1.4K views • Dec 3" />
+        </LinearLayout>
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>

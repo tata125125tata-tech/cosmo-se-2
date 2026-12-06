@@ -1,11 +1,34 @@
 package com.example
 
+import com.example.ad.AdWebView
+import com.example.ad.AdvertisementManager
+import com.example.download.VideoDownloadManager
+import com.example.model.Video
+import com.example.model.VideoCategory
+import com.example.model.VideoCategoryDto
+import com.example.model.VideoDto
+import com.example.network.VideoApiClient
+import com.example.network.VideoApiLogger
+import com.example.network.VideoApiService
+import com.example.repository.VideoContentSafetyFilter
+import com.example.repository.VideoRepository
+import com.example.repository.VideoResult
+import com.example.repository.VideoSortOrder
+import com.google.gson.JsonPrimitive
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.Response
+import retrofit2.http.GET
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 class ExampleUnitTest {
 
@@ -415,5 +438,483 @@ class ExampleUnitTest {
         assertFalse(XapkInstaller.isSafeZipEntryName("../evil.apk"))
         assertFalse(XapkInstaller.isSafeZipEntryName("/etc/passwd"))
         assertEquals("game_v1.2.apk", DownloadManagerHelper.sanitizeFileName("https://example.com/game v1.2.apk"))
+    }
+
+    // Test Case 11: Cosmo Videos content safety filtering (general-audience only)
+    @Test
+    fun `test 11 cosmo videos filters out adult hidden inactive and unavailable content`() {
+        val safeCategory = VideoCategoryDto(id = JsonPrimitive(4L), name = "Gameplay Trailers").toCategory()
+        val adultCategory = VideoCategoryDto(id = JsonPrimitive(5L), name = "Special Clips", isAdult = JsonPrimitive(true)).toCategory()
+        val hiddenCategory = VideoCategoryDto(id = JsonPrimitive(6L), name = "Drafts", isHidden = JsonPrimitive(true)).toCategory()
+        val inactiveCategory = VideoCategoryDto(id = JsonPrimitive(7L), name = "Archived", isActive = JsonPrimitive(false)).toCategory()
+
+        val categories = listOf(safeCategory, adultCategory, hiddenCategory, inactiveCategory)
+        val filteredCats = VideoContentSafetyFilter.filterSafeCategories(categories)
+        assertEquals(listOf(safeCategory), filteredCats)
+
+        val safeVideo = VideoDto(
+            id = JsonPrimitive(101L),
+            categoryId = JsonPrimitive(4L),
+            categoryName = "Gameplay Trailers",
+            title = "Cosmo Arena Official Gameplay",
+            description = "Full walkthrough of level 1.",
+            videoUrl = "https://cdn.example.com/videos/cosmo_arena.mp4",
+            views = JsonPrimitive(500L),
+            likes = JsonPrimitive(40L),
+            createdAt = "2026-12-03 07:39:14"
+        ).toVideo()
+
+        val adultFlagVideo = safeVideo.copy(id = 102L, isAdult = true)
+        val hiddenCatVideo = safeVideo.copy(id = 103L, categoryId = 6L)
+        val adultCatVideo = safeVideo.copy(id = 104L, categoryId = 5L)
+        val unavailableVideo = safeVideo.copy(id = 105L, isAvailable = false)
+        val keywordAdultVideo = safeVideo.copy(id = 106L, title = "Uncensored 18+ clip")
+
+        val safeList = VideoContentSafetyFilter.filterSafeVideos(
+            videos = listOf(
+                safeVideo,
+                adultFlagVideo,
+                hiddenCatVideo,
+                adultCatVideo,
+                unavailableVideo,
+                keywordAdultVideo
+            ),
+            allCategories = categories
+        )
+        assertEquals(listOf(safeVideo), safeList)
+    }
+
+    // Test Case 12: Authorized direct download URL validation (rejects embed/html/hls/disabled)
+    @Test
+    fun `test 12 video download authorization rejects embed html hls and unauthorized items`() {
+        val directMp4 = Video(
+            id = 1L,
+            categoryId = 1L,
+            categoryName = "Trailers",
+            title = "Trailer",
+            description = "",
+            coverUrl = "https://cdn.example.com/thumb.jpg",
+            videoUrl = "https://cdn.example.com/media/trailer.mp4",
+            embedUrl = null,
+            explicitDownloadUrl = null,
+            isDownloadAllowed = true,
+            durationSeconds = 95L,
+            durationText = "01:35",
+            tagsRaw = "trailer",
+            views = 100L,
+            likes = 10L,
+            createdAt = "2026-12-01 10:00:00"
+        )
+        assertEquals("https://cdn.example.com/media/trailer.mp4", directMp4.resolveAuthorizedDownloadUrl())
+
+        val disabled = directMp4.copy(isDownloadAllowed = false)
+        assertNull(disabled.resolveAuthorizedDownloadUrl())
+
+        val embedOnly = directMp4.copy(
+            videoUrl = null,
+            embedUrl = "https://player.example.com/embed/123"
+        )
+        assertTrue(embedOnly.isEmbedOnly())
+        assertNull(embedOnly.resolveAuthorizedDownloadUrl())
+
+        val hlsManifest = directMp4.copy(
+            videoUrl = "https://cdn.example.com/stream/master.m3u8"
+        )
+        assertNull(hlsManifest.resolveAuthorizedDownloadUrl())
+
+        val httpInsecure = directMp4.copy(
+            videoUrl = "http://cdn.example.com/media/trailer.mp4"
+        )
+        assertNull(httpInsecure.resolveAuthorizedDownloadUrl())
+
+        val htmlPage = directMp4.copy(
+            videoUrl = "https://example.com/watch.html"
+        )
+        assertNull(htmlPage.resolveAuthorizedDownloadUrl())
+    }
+
+    // Test Case 13: Video filename sanitization & duplicate naming
+    @Test
+    fun `test 13 video download filename parsing and deduplication`() {
+        val parsed = VideoDownloadManager.buildSafeVideoFileName(
+            finalUrl = "https://cdn.example.com/v/abc",
+            contentDisposition = "attachment; filename*=UTF-8''Cosmo%20Gameplay%20HD.mp4",
+            mimeType = "video/mp4",
+            fallbackTitle = "Fallback"
+        )
+        assertEquals("Cosmo_Gameplay_HD.mp4", parsed)
+
+        val tempDir = createTempDirectory("cosmo_vid_test").toFile()
+        try {
+            File(tempDir, "trailer.mp4").writeText("occupied")
+            File(tempDir, "trailer_1.mp4").writeText("occupied")
+            assertEquals("trailer_2.mp4", VideoDownloadManager.resolveUniqueFileName(tempDir, "trailer.mp4"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    // Test Case 14: Video catalog local search, category filter, and Recent/Popular sort
+    @Test
+    fun `test 14 video catalog filters by category search and sorts recent vs popular`() {
+        val olderPopular = Video(
+            id = 10L,
+            categoryId = 2L,
+            categoryName = "Guides",
+            title = "Boss Strategy Guide",
+            description = "Complete walkthrough",
+            coverUrl = null,
+            videoUrl = "https://cdn.example.com/boss.mp4",
+            embedUrl = null,
+            explicitDownloadUrl = null,
+            isDownloadAllowed = true,
+            durationSeconds = 120L,
+            durationText = "02:00",
+            tagsRaw = "boss,guide",
+            views = 5000L,
+            likes = 320L,
+            createdAt = "2026-11-20 08:00:00"
+        )
+        val newerSmaller = olderPopular.copy(
+            id = 11L,
+            categoryId = 3L,
+            categoryName = "News",
+            title = "Cosmo Update Notes",
+            views = 120L,
+            likes = 15L,
+            createdAt = "2026-12-04 09:00:00"
+        )
+
+        val recent = VideoRepository.applyLocalFilterAndSort(
+            videos = listOf(olderPopular, newerSmaller),
+            categoryId = null,
+            searchQuery = null,
+            sortOrder = VideoSortOrder.RECENT
+        )
+        assertEquals(listOf(11L, 10L), recent.map { it.id })
+
+        val popular = VideoRepository.applyLocalFilterAndSort(
+            videos = listOf(olderPopular, newerSmaller),
+            categoryId = null,
+            searchQuery = null,
+            sortOrder = VideoSortOrder.POPULAR
+        )
+        assertEquals(listOf(10L, 11L), popular.map { it.id })
+
+        val searchFiltered = VideoRepository.applyLocalFilterAndSort(
+            videos = listOf(olderPopular, newerSmaller),
+            categoryId = 2L,
+            searchQuery = "strategy",
+            sortOrder = VideoSortOrder.RECENT
+        )
+        assertEquals(listOf(10L), searchFiltered.map { it.id })
+    }
+
+    // Test Case 15: Verify Retrofit BASE_URL, endpoints, raw HTTP inspection, logging, and resilient parsing
+    @Test
+    fun `test 15 video api base url endpoints logging and resilient json parsing`() = runBlocking {
+        assertEquals("https://square-firefly-1b55.mb125mb.workers.dev/", VideoApiClient.BASE_URL)
+        assertTrue(VideoApiClient.BASE_URL.endsWith("/"))
+
+        val getVideosMethod = VideoApiService::class.java.methods.first { it.name == "getVideos" }
+        val getCategoriesMethod = VideoApiService::class.java.methods.first { it.name == "getCategories" }
+        val getTagsMethod = VideoApiService::class.java.methods.first { it.name == "getTags" }
+        assertEquals("api/videos", getVideosMethod.getAnnotation(GET::class.java)?.value)
+        assertEquals("api/categories", getCategoriesMethod.getAnnotation(GET::class.java)?.value)
+        assertEquals("api/tags", getTagsMethod.getAnnotation(GET::class.java)?.value)
+
+        val capturedLogs = ArrayList<String>()
+        VideoApiLogger.testListener = { level, message -> capturedLogs.add("$level:$message") }
+        try {
+            val jsonMedia = "application/json".toMediaType()
+            val fakeService = object : VideoApiService {
+                override suspend fun getVideos(
+                    categoryId: Long?,
+                    search: String?,
+                    sort: String?,
+                    page: Int?,
+                    limit: Int?
+                ): Response<ResponseBody> {
+                    val body = """
+                        {
+                          "success": true,
+                          "videos": [
+                            {
+                              "id": "201",
+                              "category_id": 10,
+                              "category_name": "Gameplay",
+                              "title": "Cosmo Speedrun",
+                              "cover_url": "/poster/201.jpg",
+                              "video_url": "/video/speedrun.mp4",
+                              "tags": ["speedrun", "gameplay"],
+                              "views": "450",
+                              "likes": 25,
+                              "created_at": "2026-12-05 10:00:00"
+                            },
+                            {
+                              "id": 202,
+                              "category_id": 10,
+                              "category_name": "Gameplay",
+                              "title": "",
+                              "cover_url": "https://cdn.example.com/202.jpg",
+                              "video_url": "https://cdn.example.com/202.mp4",
+                              "tags": "gameplay",
+                              "views": 120,
+                              "likes": 10,
+                              "created_at": "2026-12-04 08:00:00"
+                            },
+                            {
+                              "id": 203,
+                              "category_id": 2,
+                              "category_name": "Babies",
+                              "title": "",
+                              "video_url": "https://cdn.example.com/blocked.mp4",
+                              "tags": "Babies"
+                            },
+                            "malformed_string_row"
+                          ]
+                        }
+                    """.trimIndent()
+                    return Response.success(body.toResponseBody(jsonMedia))
+                }
+
+                override suspend fun getCategories(): Response<ResponseBody> {
+                    val body = """
+                        {
+                          "success": true,
+                          "categories": [
+                            {"id": 10, "name": "Gameplay"},
+                            {"id": 2, "name": "Babies"}
+                          ]
+                        }
+                    """.trimIndent()
+                    return Response.success(body.toResponseBody(jsonMedia))
+                }
+
+                override suspend fun getTags(): Response<ResponseBody> {
+                    return Response.error(
+                        404,
+                        """{"success":false,"error":"Not Found"}""".toResponseBody(jsonMedia)
+                    )
+                }
+
+                override suspend fun recordView(videoId: Long): Response<ResponseBody> {
+                    return Response.success("""{"success":true,"views":451}""".toResponseBody(jsonMedia))
+                }
+
+                override suspend fun likeVideo(videoId: Long): Response<ResponseBody> {
+                    return Response.success("""{"success":true,"likes":26}""".toResponseBody(jsonMedia))
+                }
+            }
+
+            val repo = VideoRepository(fakeService)
+            val cats = repo.getSafeCategories(forceRefresh = true)
+            assertTrue(cats is VideoResult.Success)
+            assertEquals(listOf(10L), (cats as VideoResult.Success).data.map { it.id })
+
+            val tags = repo.getSafeTags()
+            assertTrue(tags.isEmpty())
+
+            val catalogFeed = repo.getCatalogVideos()
+            assertTrue(catalogFeed is VideoResult.Success)
+            val catalogPage = (catalogFeed as VideoResult.Success).data
+            assertEquals(3, catalogPage.rawCount)
+            assertEquals(3, catalogPage.videos.size)
+
+            val normalTitled = catalogPage.videos.first { it.id == 201L }
+            val normalUntitled = catalogPage.videos.first { it.id == 202L }
+            val restrictedItem = catalogPage.videos.first { it.id == 203L }
+
+            assertFalse(normalTitled.requiresAgeVerification)
+            assertTrue(normalTitled.hasValidTitle())
+            assertEquals(
+                "https://square-firefly-1b55.mb125mb.workers.dev/video/speedrun.mp4",
+                normalTitled.videoUrl
+            )
+            assertEquals(normalTitled.videoUrl, normalTitled.resolveAuthorizedDownloadUrl())
+
+            assertFalse(normalUntitled.requiresAgeVerification)
+            assertEquals("", normalUntitled.title)
+            assertFalse(normalUntitled.hasValidTitle())
+
+            assertTrue(restrictedItem.requiresAgeVerification)
+            assertFalse(restrictedItem.hasValidTitle())
+            assertNull(restrictedItem.resolveAuthorizedDownloadUrl())
+
+            // Title-only search matches valid titles and excludes tag/category matches
+            val titleSearchPage = repo.getCatalogVideos(searchQuery = "Speedrun") as VideoResult.Success
+            assertEquals(listOf(201L), titleSearchPage.data.videos.map { it.id })
+            val tagOnlySearchPage = repo.getCatalogVideos(searchQuery = "Babies") as VideoResult.Success
+            assertTrue(tagOnlySearchPage.data.videos.isEmpty())
+
+            // Strict safe feed excludes restricted & untitled items cleanly
+            val safeFeed = repo.getSafeVideos()
+            assertTrue(safeFeed is VideoResult.Success)
+            assertEquals(listOf(201L), (safeFeed as VideoResult.Success).data.videos.map { it.id })
+
+            assertTrue(capturedLogs.any { it.contains("[api/videos] HTTP 200 structure") })
+            assertTrue(capturedLogs.any { it.contains("[api/tags] HTTP 404") })
+            assertTrue(capturedLogs.any { it.contains("Video item[3] is not a JSON object") })
+            assertTrue(capturedLogs.any { it.contains("Catalog pipeline summary: http=200") })
+        } finally {
+            VideoApiLogger.testListener = null
+        }
+    }
+
+    // Test Case 16: Live workers.dev schema classifies restricted videos with Age Verify & blocks playback/download
+    @Test
+    fun `test 16 adult-only api payload shows age verify badges without playback or download and excludes hidden items`() = runBlocking {
+        val jsonMedia = "application/json".toMediaType()
+        val fakeService = object : VideoApiService {
+            override suspend fun getVideos(
+                categoryId: Long?,
+                search: String?,
+                sort: String?,
+                page: Int?,
+                limit: Int?
+            ): Response<ResponseBody> {
+                val liveLikePayload = """
+                    {
+                      "success": true,
+                      "videos": [
+                        {"id":16,"category_id":4,"tags":"Myanmar","title":"ဆယ်ကျော်သက်လေးတွေ","video_url":"https://cdn.example.com/16.mp4","category_name":"Myanmar"},
+                        {"id":15,"category_id":4,"tags":"Myanmar","title":"ချိန်းတွေ့ရင်းဘု ( ကိုယ်တိုင်ရိုက် )","video_url":"https://cdn.example.com/15.mp4","category_name":"Myanmar"},
+                        {"id":14,"category_id":3,"tags":"Myanmar","title":"မြန်မာမလေး အမုန်းဆွဲ","video_url":"https://cdn.example.com/14.mp4","category_name":"homemade"},
+                        {"id":13,"category_id":1,"tags":"","title":"","video_url":"https://cdn.example.com/13.mp4","category_name":"Solo"},
+                        {"id":12,"category_id":2,"tags":"Inscet","title":"‌မောင်နှမအင်းဆက်","video_url":"https://cdn.example.com/12.mp4","category_name":"Babies"},
+                        {"id":11,"category_id":4,"tags":"Myanmar","title":"Hidden Item","video_url":"https://cdn.example.com/11.mp4","is_hidden":true}
+                      ]
+                    }
+                """.trimIndent()
+                return Response.success(liveLikePayload.toResponseBody(jsonMedia))
+            }
+
+            override suspend fun getCategories(): Response<ResponseBody> {
+                val cats = """
+                    {"success":true,"categories":[{"id":4,"name":"Myanmar"},{"id":3,"name":"homemade"},{"id":2,"name":"Babies"},{"id":1,"name":"Solo"}]}
+                """.trimIndent()
+                return Response.success(cats.toResponseBody(jsonMedia))
+            }
+
+            override suspend fun getTags(): Response<ResponseBody> =
+                Response.error(404, """{"success":false,"error":"Not Found"}""".toResponseBody(jsonMedia))
+
+            override suspend fun recordView(videoId: Long): Response<ResponseBody> =
+                Response.success("""{"success":true}""".toResponseBody(jsonMedia))
+
+            override suspend fun likeVideo(videoId: Long): Response<ResponseBody> =
+                Response.success("""{"success":true}""".toResponseBody(jsonMedia))
+        }
+
+        val repo = VideoRepository(fakeService)
+        val cats = repo.getSafeCategories(forceRefresh = true) as VideoResult.Success
+        assertEquals(listOf("Myanmar"), cats.data.map { it.name })
+
+        // Catalog keeps active restricted items labeled with Age Verify and blocks unverified/underage download & playback
+        val catalog = repo.getCatalogVideos() as VideoResult.Success
+        assertEquals(6, catalog.data.rawCount)
+        assertEquals(5, catalog.data.videos.size)
+        assertTrue(catalog.data.videos.all { it.requiresAgeVerification })
+        assertTrue(catalog.data.videos.all { it.resolveAuthorizedDownloadUrl() == null })
+        assertTrue(catalog.data.videos.all { it.resolveAuthorizedDownloadUrl(ageVerified = false) == null })
+        assertFalse(catalog.data.videos.first { it.id == 13L }.hasValidTitle())
+        assertTrue(catalog.data.videos.first { it.id == 16L }.hasValidTitle())
+
+        // Explicit 18+ confirmation authorizes direct media URL only when explicitly confirmed
+        val item16 = catalog.data.videos.first { it.id == 16L }
+        assertEquals("https://cdn.example.com/16.mp4", item16.resolveAuthorizedDownloadUrl(ageVerified = true))
+
+        // Strict safe feed remains empty (zero bypasses)
+        val safeResult = repo.getSafeVideos() as VideoResult.Success
+        assertTrue(safeResult.data.videos.isEmpty())
+    }
+
+    @Test
+    fun `test 17 recommended videos exclude current video, restricted content, and duplicates`() = runBlocking {
+        val jsonMedia = "application/json".toMediaType()
+        val fakeService = object : VideoApiService {
+            override suspend fun getVideos(
+                categoryId: Long?,
+                search: String?,
+                sort: String?,
+                page: Int?,
+                limit: Int?
+            ): Response<ResponseBody> {
+                val payload = """
+                    {
+                      "success": true,
+                      "videos": [
+                        {"id":301,"category_id":10,"category_name":"Gameplay","title":"Current Video","video_url":"https://cdn.example.com/301.mp4","views":900},
+                        {"id":302,"category_id":10,"category_name":"Gameplay","title":"Recommended One","video_url":"https://cdn.example.com/302.mp4","views":500},
+                        {"id":302,"category_id":10,"category_name":"Gameplay","title":"Recommended One","video_url":"https://cdn.example.com/302.mp4","views":500},
+                        {"id":303,"category_id":10,"category_name":"Gameplay","title":"","video_url":"https://cdn.example.com/303.mp4","views":250},
+                        {"id":304,"category_id":5,"category_name":"18+ Adult","title":"Restricted Clip","video_url":"https://cdn.example.com/304.mp4","is_adult":true,"views":1200}
+                      ]
+                    }
+                """.trimIndent()
+                return Response.success(payload.toResponseBody(jsonMedia))
+            }
+
+            override suspend fun getCategories(): Response<ResponseBody> {
+                val cats = """{"success":true,"categories":[{"id":10,"name":"Gameplay"},{"id":5,"name":"18+ Adult","is_adult":true}]}"""
+                return Response.success(cats.toResponseBody(jsonMedia))
+            }
+
+            override suspend fun getTags(): Response<ResponseBody> =
+                Response.error(404, """{"success":false}""".toResponseBody(jsonMedia))
+
+            override suspend fun recordView(videoId: Long): Response<ResponseBody> =
+                Response.success("""{"success":true}""".toResponseBody(jsonMedia))
+
+            override suspend fun likeVideo(videoId: Long): Response<ResponseBody> =
+                Response.success("""{"success":true}""".toResponseBody(jsonMedia))
+        }
+
+        val repo = VideoRepository(fakeService)
+        repo.getCatalogVideos(forceRefreshCategories = true)
+        val current = Video(
+            id = 301L,
+            categoryId = 10L,
+            categoryName = "Gameplay",
+            title = "Current Video",
+            description = "",
+            coverUrl = null,
+            videoUrl = "https://cdn.example.com/301.mp4",
+            embedUrl = null,
+            explicitDownloadUrl = null,
+            isDownloadAllowed = true,
+            durationSeconds = 60L,
+            durationText = "01:00",
+            tagsRaw = "",
+            views = 900L,
+            likes = 10L,
+            createdAt = ""
+        )
+
+        val recommended = repo.getRelatedVideos(current)
+        assertEquals(listOf(302L, 303L), recommended.map { it.id })
+        assertTrue(recommended.none { it.id == 301L || it.id == 304L || it.requiresAgeVerification })
+    }
+
+    @Test
+    fun `test 18 ad webview loads exact sufae script allows https redirects and blocks direct downloads`() {
+        val html = AdWebView.buildAdHtml()
+        assertTrue(
+            html.contains(
+                "<script data-cfasync=\"false\" src=\"https://sufae.com/1/e2cde26559829a434a38854fe801ce79\"></script>"
+            )
+        )
+        assertEquals(180_000L, AdvertisementManager.AUTO_AD_INTERVAL_MS)
+        assertEquals(10, AdvertisementManager.AD_COUNTDOWN_SECONDS)
+
+        assertTrue(AdWebView.isPermittedAdNavigationUrl("https://sufae.com/1/e2cde26559829a434a38854fe801ce79"))
+        assertTrue(AdWebView.isPermittedAdNavigationUrl("https://redirect.example.com/offer?id=99"))
+        assertTrue(AdWebView.isPermittedAdNavigationUrl("about:blank"))
+
+        assertFalse(AdWebView.isPermittedAdNavigationUrl("https://cdn.example.com/promo/fake-installer.apk"))
+        assertFalse(AdWebView.isPermittedAdNavigationUrl("https://cdn.example.com/promo/bundle.xapk"))
+        assertFalse(AdWebView.isPermittedAdNavigationUrl("http://insecure.example.com/ad"))
+        assertFalse(AdWebView.isPermittedAdNavigationUrl("intent://open#Intent;end"))
+        assertFalse(AdWebView.isPermittedAdNavigationUrl("javascript:alert(1)"))
     }
 }
