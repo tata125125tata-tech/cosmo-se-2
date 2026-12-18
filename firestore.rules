@@ -1,0 +1,98 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email == 'tata125125tata@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    function isValidAppConfig(data) {
+      return data.version_control is bool &&
+        data.blocked_versions is list &&
+        data.blocked_versions.size() <= 200 &&
+        (data.blocked_versions.size() == 0 || data.blocked_versions[0] is string) &&
+        data.latest_version is string &&
+        data.latest_version.size() <= 64 &&
+        data.download_url is string &&
+        data.download_url.size() <= 1000 &&
+        data.display_mode is string &&
+        (data.display_mode == 'fullscreen' || data.display_mode == 'dialog') &&
+        (!('updated_at' in data) || (data.updated_at is timestamp && data.updated_at <= request.time));
+    }
+
+    // Remote Android version-control document: public single-doc get, admin-only writes
+    match /app_config/{docId} {
+      allow get: if isValidId(docId) && docId == 'android';
+      allow list: if false;
+
+      allow create: if isValidId(docId) &&
+        docId == 'android' &&
+        isAdmin() &&
+        incoming().keys().hasAll([
+          'version_control',
+          'blocked_versions',
+          'latest_version',
+          'download_url',
+          'display_mode'
+        ]) &&
+        incoming().keys().hasOnly([
+          'version_control',
+          'blocked_versions',
+          'latest_version',
+          'download_url',
+          'display_mode',
+          'updated_at'
+        ]) &&
+        isValidAppConfig(incoming());
+
+      allow update: if isValidId(docId) &&
+        docId == 'android' &&
+        isAdmin() &&
+        isValidAppConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'version_control',
+          'blocked_versions',
+          'latest_version',
+          'download_url',
+          'display_mode',
+          'updated_at'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Admin directory: self-check only; never writable from client apps
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

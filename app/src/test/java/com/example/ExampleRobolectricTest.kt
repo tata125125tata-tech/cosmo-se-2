@@ -19,6 +19,12 @@ import com.example.download.VideoMediaStoreSaver
 import com.example.model.Video
 import com.example.repository.AgeVerifyPreferences
 import com.example.ui.VideoWatchActivity
+import com.example.version.VersionBlockedDialogFragment
+import com.example.version.VersionControlManager
+import com.example.version.VersionDisplayMode
+import com.example.version.VersionGateState
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.google.android.material.button.MaterialButton
 import android.app.Activity
 import android.webkit.CookieManager
@@ -47,8 +53,12 @@ class ExampleRobolectricTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(context, Configuration.Builder().build())
+        }
         AgeVerifyPreferences.clearForTesting(context)
         AdvertisementManager.getInstance(context).resetForTesting()
+        VersionControlManager.getInstance(context).resetForTesting()
         VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
     }
 
@@ -56,6 +66,7 @@ class ExampleRobolectricTest {
     fun tearDown() {
         AgeVerifyPreferences.clearForTesting(context)
         AdvertisementManager.getInstance(context).resetForTesting()
+        VersionControlManager.getInstance(context).resetForTesting()
         VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
     }
 
@@ -65,32 +76,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `age notice state persists across simulated restart and never unlocks restricted videos`() = runBlocking {
-        // Persist notice displayed and acknowledgement choice
-        AgeVerifyPreferences.markNoticeDisplayed(context, 42L)
-        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = true, videoId = 42L)
-
-        // Tamper with every preference flag to simulate persistence abuse
-        context.getSharedPreferences("cosmo_age_verify_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("age_notice_displayed", true)
-            .putBoolean("age_notice_acknowledged", true)
-            .putBoolean("is_adult", true)
-            .putBoolean("age_verified", true)
-            .putBoolean("unlock_restricted", true)
-            .apply()
-
-        // Re-read preferences (simulating app restart)
-        val restored = AgeVerifyPreferences.getSnapshot(context)
-        assertTrue(restored.noticeDisplayed)
-        assertTrue(restored.noticeAcknowledged)
-        assertEquals(AgeVerifyPreferences.NoticeUiState.ADULT_NOTICE_ACKNOWLEDGED, restored.lastUiState)
-        assertEquals(42L, restored.lastVideoId)
-
-        // Persisted state MUST NEVER authorize playback or download
-        assertFalse(restored.canUnlockRestrictedPlayback)
-        assertFalse(AgeVerifyPreferences.canUnlockRestrictedPlayback(context))
-
+    fun `age 18plus confirmation persists across simulated restart while under-18 remains blocked`(): Unit = runBlocking {
         val restrictedVideo = sampleVideo(
             id = 42L,
             title = "Restricted Clip",
@@ -98,15 +84,45 @@ class ExampleRobolectricTest {
             requiresAgeVerification = true
         )
 
-        // Unverified launch into VideoWatchActivity must immediately finish() even when prefs say acknowledged
-        val watchIntent = VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
-        val controller = Robolectric.buildActivity(VideoWatchActivity::class.java, watchIntent).create()
-        assertTrue(controller.get().isFinishing)
+        // Initially unconfirmed -> unverified launch into VideoWatchActivity must finish() and downloads must be blocked
+        assertFalse(AgeVerifyPreferences.isAdultConfirmed(context))
+        val unverifiedController = Robolectric.buildActivity(
+            VideoWatchActivity::class.java,
+            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
+        ).create()
+        assertTrue(unverifiedController.get().isFinishing)
 
-        // Unverified VideoDownloadManager request must remain blocked
         val manager = VideoDownloadManager.getInstance(context)
-        val dlResult = manager.inspectAndEnqueueVideoDownload(restrictedVideo)
-        assertTrue(dlResult is VideoDownloadManager.EnqueueResult.Unavailable)
+        val blockedDl = manager.inspectAndEnqueueVideoDownload(restrictedVideo)
+        assertTrue(blockedDl is VideoDownloadManager.EnqueueResult.Unavailable)
+
+        // Declining as Under 18 also keeps restricted content locked
+        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = false, videoId = 42L)
+        assertFalse(AgeVerifyPreferences.isAdultConfirmed(context))
+        val underageController = Robolectric.buildActivity(
+            VideoWatchActivity::class.java,
+            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
+        ).create()
+        assertTrue(underageController.get().isFinishing)
+
+        // Confirming 18+ once persists across restarts and unlocks subsequent watches without re-prompting
+        AgeVerifyPreferences.markNoticeDisplayed(context, 42L)
+        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = true, videoId = 42L)
+
+        val restored = AgeVerifyPreferences.getSnapshot(context)
+        assertTrue(restored.noticeDisplayed)
+        assertTrue(restored.noticeAcknowledged)
+        assertEquals(AgeVerifyPreferences.NoticeUiState.ADULT_NOTICE_ACKNOWLEDGED, restored.lastUiState)
+        assertEquals(42L, restored.lastVideoId)
+        assertTrue(restored.canUnlockRestrictedPlayback)
+        assertTrue(AgeVerifyPreferences.isAdultConfirmed(context))
+
+        val confirmedController = Robolectric.buildActivity(
+            VideoWatchActivity::class.java,
+            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
+        ).create()
+        assertFalse(confirmedController.get().isFinishing)
+        confirmedController.destroy()
     }
 
     @Test
@@ -470,5 +486,133 @@ class ExampleRobolectricTest {
         assertEquals(originalPayload, resumedPayload)
 
         hostActivityController.destroy()
+    }
+
+    @Test
+    fun `version gate displays non-cancelable blocked UI in fullscreen and dialog modes and dismisses when unblocked`() {
+        val versionManager = VersionControlManager.getInstance(context)
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        val activity = controller.get()
+
+        // Initially unblocked
+        assertNull(activity.supportFragmentManager.findFragmentByTag(VersionBlockedDialogFragment.TAG))
+
+        // Trigger blocked state in FULLSCREEN mode
+        versionManager.setGateStateForTesting(
+            VersionGateState(
+                isBlocked = true,
+                installedVersion = "1.0.0",
+                latestVersion = "1.0.2",
+                downloadUrl = "https://example.com/cosmo-1.0.2.apk",
+                displayMode = VersionDisplayMode.FULLSCREEN,
+                hasServerConfirmation = true
+            )
+        )
+        activity.supportFragmentManager.executePendingTransactions()
+
+        val fullscreenFragment = activity.supportFragmentManager
+            .findFragmentByTag(VersionBlockedDialogFragment.TAG) as? VersionBlockedDialogFragment
+        assertNotNull(fullscreenFragment)
+        assertFalse(fullscreenFragment!!.isCancelable)
+        assertEquals(VersionDisplayMode.FULLSCREEN, fullscreenFragment.getCurrentDisplayMode())
+        val fullscreenView = fullscreenFragment.requireView()
+        assertEquals(
+            "This Version Is Closed",
+            fullscreenView.findViewById<TextView>(R.id.versionBlockedTitle).text.toString()
+        )
+        assertEquals(
+            "1.0.0",
+            fullscreenView.findViewById<TextView>(R.id.versionInstalledValue).text.toString()
+        )
+        assertEquals(
+            "1.0.2",
+            fullscreenView.findViewById<TextView>(R.id.versionLatestValue).text.toString()
+        )
+        val downloadButton = fullscreenView.findViewById<MaterialButton>(R.id.versionDownloadButton)
+        assertEquals("Last Version Download", downloadButton.text.toString())
+        assertTrue(downloadButton.isEnabled)
+
+        // Switch live to DIALOG mode
+        versionManager.setGateStateForTesting(
+            VersionGateState(
+                isBlocked = true,
+                installedVersion = "1.0.0",
+                latestVersion = "1.0.3",
+                downloadUrl = "https://example.com/cosmo-1.0.3.apk",
+                displayMode = VersionDisplayMode.DIALOG,
+                hasServerConfirmation = true
+            )
+        )
+        activity.supportFragmentManager.executePendingTransactions()
+
+        val dialogFragment = activity.supportFragmentManager
+            .findFragmentByTag(VersionBlockedDialogFragment.TAG) as? VersionBlockedDialogFragment
+        assertNotNull(dialogFragment)
+        assertEquals(VersionDisplayMode.DIALOG, dialogFragment!!.getCurrentDisplayMode())
+        assertEquals(
+            "1.0.3",
+            dialogFragment.requireView().findViewById<TextView>(R.id.versionLatestValue).text.toString()
+        )
+
+        // Unblock in real time -> overlay automatically dismisses
+        versionManager.setGateStateForTesting(
+            VersionGateState(
+                isBlocked = false,
+                installedVersion = "1.0.0",
+                hasServerConfirmation = true
+            )
+        )
+        activity.supportFragmentManager.executePendingTransactions()
+        assertNull(activity.supportFragmentManager.findFragmentByTag(VersionBlockedDialogFragment.TAG))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `notification click intent preserves app_url when present and leaves target null for general messages`() {
+        val withAppUrlPayload = NotificationDeduplicator.parsePayload(
+            data = mapOf(
+                "type" to "new_release",
+                "title" to "Cyber Drift",
+                "message" to "Out now",
+                "game_name" to "Cyber Drift",
+                "app_url" to "https://cosmo-game-store-adult.pages.dev/app?id=cyber-drift"
+            )
+        )!!
+        val withAppUrlIntent = DeepLinkHandler.createNotificationClickIntent(
+            context = context,
+            gameId = withAppUrlPayload.gameId,
+            gameName = withAppUrlPayload.gameName,
+            deepLink = withAppUrlPayload.deepLink,
+            appUrl = withAppUrlPayload.appUrl,
+            notificationType = withAppUrlPayload.type
+        )
+        assertEquals(
+            "https://cosmo-game-store-adult.pages.dev/app?id=cyber-drift",
+            DeepLinkHandler.resolveNotificationTargetUrl(withAppUrlIntent)
+        )
+
+        val generalPayload = NotificationDeduplicator.parsePayload(
+            data = mapOf(
+                "type" to "announcement",
+                "title" to "COSMO Announcement",
+                "message" to "Maintenance complete."
+            )
+        )!!
+        assertEquals("", generalPayload.gameId)
+        assertEquals("", generalPayload.deepLink)
+        val generalNotificationIntent = DeepLinkHandler.createNotificationClickIntent(
+            context = context,
+            gameId = generalPayload.gameId,
+            gameName = generalPayload.gameName,
+            deepLink = generalPayload.deepLink,
+            appUrl = generalPayload.appUrl,
+            notificationType = generalPayload.type
+        )
+        assertNull(generalNotificationIntent.data)
+        assertNull(DeepLinkHandler.resolveNotificationTargetUrl(generalNotificationIntent))
     }
 }

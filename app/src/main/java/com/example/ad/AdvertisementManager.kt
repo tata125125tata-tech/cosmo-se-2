@@ -54,6 +54,7 @@ class AdvertisementManager internal constructor(
 
     private val activeInstallFlows = HashSet<String>()
     private var activeDownloadChecker: (() -> Boolean)? = null
+    private var activeAdSuppressionChecker: (() -> Boolean)? = null
     private var isLifecycleRegistered: Boolean = false
 
     private var isAdShowing: Boolean = false
@@ -86,8 +87,15 @@ class AdvertisementManager internal constructor(
         activeDownloadChecker = checker
     }
 
+    fun setAdSuppressionChecker(checker: (() -> Boolean)?) {
+        activeAdSuppressionChecker = checker
+    }
+
     fun isActiveDownloadInProgress(): Boolean =
         runCatching { activeDownloadChecker?.invoke() == true }.getOrDefault(false)
+
+    private fun isAdSuppressed(): Boolean =
+        runCatching { activeAdSuppressionChecker?.invoke() == true }.getOrDefault(false)
 
     fun getRemainingIntervalMs(): Long {
         if (!isAutoTimerScheduled) return remainingIntervalMs
@@ -207,7 +215,7 @@ class AdvertisementManager internal constructor(
     }
 
     private fun tryTriggerAutomaticAd() {
-        if (!isAppForeground() || isAdShowing || isInstallationInProgress()) {
+        if (!isAppForeground() || isAdShowing || isInstallationInProgress() || isAdSuppressed()) {
             return
         }
         if (isActiveDownloadInProgress()) {
@@ -352,6 +360,7 @@ class AdvertisementManager internal constructor(
         topResumedActivityRef = null
         activeInstallFlows.clear()
         activeDownloadChecker = null
+        activeAdSuppressionChecker = null
         isAdShowing = false
         activeAdToken = null
         pendingDownloadEntry = null

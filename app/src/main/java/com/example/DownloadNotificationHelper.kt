@@ -140,7 +140,8 @@ object DownloadNotificationHelper {
 
     fun showNewGameNotification(
         context: Context,
-        payload: NewGameNotificationPayload
+        payload: NewGameNotificationPayload,
+        imageBitmap: Bitmap? = null
     ): Boolean {
         if (!NotificationDeduplicator.shouldShowNotification(
                 permissionGranted = areNotificationsAllowed(context),
@@ -151,12 +152,14 @@ object DownloadNotificationHelper {
         }
 
         ensureChannels(context)
-        val notificationId = NotificationDeduplicator.notificationIdForGame(payload.gameId)
+        val notificationId = NotificationDeduplicator.notificationIdForGame(payload.dedupId)
         val clickIntent = DeepLinkHandler.createNotificationClickIntent(
             context = context,
             gameId = payload.gameId,
             gameName = payload.gameName,
-            deepLink = payload.deepLink
+            deepLink = payload.deepLink,
+            appUrl = payload.appUrl,
+            notificationType = payload.type
         )
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -165,15 +168,27 @@ object DownloadNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val largeIcon = imageBitmap ?: getOfficialLogoBitmap(context)
         val builder = NotificationCompat.Builder(context, CHANNEL_NEW_GAMES_ID)
             .setSmallIcon(R.drawable.ic_notification_cosmo)
-            .setLargeIcon(getOfficialLogoBitmap(context))
+            .setLargeIcon(largeIcon)
+            .setSubText(context.getString(R.string.app_name))
             .setContentTitle(payload.title)
             .setContentText(payload.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        if (imageBitmap != null) {
+            builder.setStyle(
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(imageBitmap)
+                    .bigLargeIcon(getOfficialLogoBitmap(context))
+                    .setSummaryText(payload.body)
+            )
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(payload.body))
+        }
 
         NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         return true

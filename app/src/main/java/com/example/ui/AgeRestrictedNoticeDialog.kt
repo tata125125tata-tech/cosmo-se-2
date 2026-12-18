@@ -24,7 +24,6 @@ class AgeRestrictedNoticeDialog : DialogFragment() {
         val displayTitle = targetVideo?.takeIf { it.hasValidTitle() }?.title.orEmpty()
         val appContext = requireContext().applicationContext
 
-        val snapshotBeforeDisplay = AgeVerifyPreferences.getSnapshot(appContext)
         AgeVerifyPreferences.markNoticeDisplayed(appContext, targetVideo?.id ?: -1L)
 
         val dialogBinding = DialogAgeVerifyBinding.inflate(layoutInflater)
@@ -34,12 +33,8 @@ class AgeRestrictedNoticeDialog : DialogFragment() {
             getString(R.string.videos_age_notice_message_untitled)
         }
 
-        if (snapshotBeforeDisplay.noticeAcknowledged) {
-            dialogBinding.ageVerifyRestoredHint.visibility = View.VISIBLE
-            dialogBinding.ageVerifyRestoredHint.setText(R.string.videos_age_dialog_restored_note)
-        } else {
-            dialogBinding.ageVerifyRestoredHint.visibility = View.GONE
-        }
+        dialogBinding.ageVerifyRestoredHint.visibility = View.VISIBLE
+        dialogBinding.ageVerifyRestoredHint.setText(R.string.videos_age_dialog_restored_note)
 
         dialogBinding.ageVerifyConfirm18Button.setOnClickListener {
             AgeVerifyPreferences.recordAcknowledgementChoice(

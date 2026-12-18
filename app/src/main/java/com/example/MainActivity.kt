@@ -23,6 +23,8 @@ import com.example.databinding.ActivityMainBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
 import com.example.ui.VideosActivity
+import com.example.version.VersionControlManager
+import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.flow.combine
@@ -74,6 +76,14 @@ class MainActivity : AppCompatActivity() {
             requestNotificationPermissionIfNeeded()
         }
         NewGamePushManager.initializeAndSync(this)
+
+        VersionGateBinder.bind(this) { blocked ->
+            if (blocked) {
+                binding.storeWebView.onPause()
+            } else {
+                binding.storeWebView.onResume()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -91,6 +101,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveDeepLinkUrl(intent: Intent?, showFeedbackOnInvalid: Boolean): String? {
+        val explicitAppUrl = DeepLinkHandler.resolveSafeAppUrl(
+            intent?.extras?.getString(DeepLinkHandler.EXTRA_APP_URL)
+        )
+        if (explicitAppUrl != null) {
+            return explicitAppUrl
+        }
         return when (val resolution = DeepLinkHandler.resolveFromIntent(intent)) {
             is DeepLinkHandler.DeepLinkResolution.GameDetail -> resolution.targetUrl
             is DeepLinkHandler.DeepLinkResolution.StoreHome -> resolution.targetUrl
@@ -104,13 +120,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 resolution.fallbackUrl
             }
-            DeepLinkHandler.DeepLinkResolution.Ignored -> null
+            DeepLinkHandler.DeepLinkResolution.Ignored ->
+                DeepLinkHandler.resolveNotificationTargetUrl(intent)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        binding.storeWebView.onResume()
+        if (!VersionControlManager.getInstance(this).isVersionBlocked()) {
+            binding.storeWebView.onResume()
+        }
         downloadHelper.refreshDownloads()
         if (binding.bottomNavigation.selectedItemId != R.id.nav_store) {
             binding.bottomNavigation.selectedItemId = R.id.nav_store

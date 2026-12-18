@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Remote version-control configuration for the Android application managed by the separate Admin app.",
+      "type": "object",
+      "properties": {
+        "version_control": {
+          "type": "boolean",
+          "description": "Whether remote version blocking is active."
+        },
+        "blocked_versions": {
+          "type": "array",
+          "description": "Exact versionName strings that are blocked when version_control is true."
+        },
+        "latest_version": {
+          "type": "string",
+          "description": "Latest available version string displayed on the Version Closed UI."
+        },
+        "download_url": {
+          "type": "string",
+          "description": "HTTPS download URL opened by the Last Version Download button."
+        },
+        "display_mode": {
+          "type": "string",
+          "enum": ["fullscreen", "dialog"],
+          "description": "Blocking UI presentation mode."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last configuration update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "version_control",
+        "blocked_versions",
+        "latest_version",
+        "download_url",
+        "display_mode"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Admin role marker document used by the separate Admin application.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Role label for the administrator account."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin record was created."
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Public read-only Android version-control configuration (document ID: android)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Restricted administrator directory for the separate Admin app."
+    }
+  }
+}

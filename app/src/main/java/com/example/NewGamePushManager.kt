@@ -23,6 +23,7 @@ object NewGamePushManager {
     private const val KEY_BACKEND_SYNC_STATE = "backend_sync_state"
 
     const val TOPIC_NEW_GAMES = "new_games"
+    const val TOPIC_COSMO_USERS = "cosmo_users"
 
     enum class BackendSyncState {
         FIREBASE_NOT_CONFIGURED,
@@ -101,13 +102,16 @@ object NewGamePushManager {
     private fun updateTopicSubscription(context: Context, enabled: Boolean) {
         if (!isFirebaseConfigured(context)) return
         val messaging = FirebaseMessaging.getInstance()
-        val task = if (enabled) {
-            messaging.subscribeToTopic(TOPIC_NEW_GAMES)
-        } else {
-            messaging.unsubscribeFromTopic(TOPIC_NEW_GAMES)
-        }
-        task.addOnFailureListener { e ->
-            Log.w(TAG, "Topic subscription update failed (enabled=$enabled)", e)
+        val topics = listOf(TOPIC_COSMO_USERS, TOPIC_NEW_GAMES)
+        for (topic in topics) {
+            val task = if (enabled) {
+                messaging.subscribeToTopic(topic)
+            } else {
+                messaging.unsubscribeFromTopic(topic)
+            }
+            task.addOnFailureListener { e ->
+                Log.w(TAG, "Topic '$topic' subscription update failed (enabled=$enabled)", e)
+            }
         }
     }
 
@@ -128,7 +132,7 @@ object NewGamePushManager {
                 put("token", token)
                 put("package_name", BuildConfig.APPLICATION_ID)
                 put("platform", "android")
-                put("topic", TOPIC_NEW_GAMES)
+                put("topic", TOPIC_COSMO_USERS)
                 put("new_game_notifications_enabled", enabled)
             }
 

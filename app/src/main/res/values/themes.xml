@@ -27,4 +27,20 @@
         <item name="windowSplashScreenIconBackgroundColor">@color/cosmo_white</item>
         <item name="postSplashScreenTheme">@style/Theme.CosmoGameStore</item>
     </style>
+
+    <style name="Theme.CosmoGameStore.VersionBlockedFullScreen" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:windowBackground">@color/cosmo_surface</item>
+        <item name="colorPrimary">@color/cosmo_primary</item>
+        <item name="colorOnPrimary">@color/cosmo_white</item>
+        <item name="colorSurface">@color/cosmo_surface</item>
+        <item name="colorOnSurface">@color/cosmo_text_primary</item>
+        <item name="colorError">@color/cosmo_error</item>
+    </style>
+
+    <style name="Theme.CosmoGameStore.VersionBlockedDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>

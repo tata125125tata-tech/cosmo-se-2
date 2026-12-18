@@ -23,6 +23,7 @@ import com.example.databinding.ActivityWebviewBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
 import com.example.ui.VideosActivity
+import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.flow.combine
@@ -58,6 +59,14 @@ class WebViewActivity : AppCompatActivity() {
             binding.browserWebView.restoreState(savedInstanceState)
         } else {
             binding.browserWebView.loadUrl(initialUrl)
+        }
+
+        VersionGateBinder.bind(this) { blocked ->
+            if (blocked) {
+                binding.browserWebView.onPause()
+            } else {
+                binding.browserWebView.onResume()
+            }
         }
     }
 

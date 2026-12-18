@@ -43,6 +43,7 @@ import com.example.player.VideoPlayerManager
 import com.example.repository.AgeVerifyPreferences
 import com.example.repository.VideoContentSafetyFilter
 import com.example.repository.VideoRepository
+import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
@@ -98,18 +99,17 @@ class VideoWatchActivity : AppCompatActivity() {
         }
         val initialAgeVerified = savedInstanceState?.getBoolean(STATE_AGE_VERIFIED, false)
             ?: intent.getBooleanExtra(EXTRA_AGE_VERIFIED, false)
+        val effectiveAgeVerified = initialAgeVerified || AgeVerifyPreferences.isAdultConfirmed(this)
 
-        // Never treat local SharedPreferences as proof of age or unlock restricted playback
         if (initialVideo == null ||
-            AgeVerifyPreferences.canUnlockRestrictedPlayback(this) ||
-            ((initialVideo.requiresAgeVerification || VideoContentSafetyFilter.isRestrictedVideo(initialVideo)) && !initialAgeVerified)
+            ((initialVideo.requiresAgeVerification || VideoContentSafetyFilter.isRestrictedVideo(initialVideo)) && !effectiveAgeVerified)
         ) {
             finish()
             return
         }
 
         currentVideo = initialVideo
-        isCurrentVideoAgeVerified = initialAgeVerified
+        isCurrentVideoAgeVerified = effectiveAgeVerified
         if (savedInstanceState != null) {
             playbackPositionMs = savedInstanceState.getLong(STATE_POSITION_MS, 0L)
             playWhenReady = savedInstanceState.getBoolean(STATE_PLAY_WHEN_READY, true)
@@ -131,6 +131,14 @@ class VideoWatchActivity : AppCompatActivity() {
         bindAndPlayVideo(currentVideo, resetPosition = (savedInstanceState == null))
         if (isFullscreen) {
             applyFullscreenUi(true)
+        }
+        VersionGateBinder.bind(this) { blocked ->
+            if (blocked) {
+                playerManager.pause()
+                if (currentVideo.isEmbedOnly()) {
+                    binding.watchEmbedWebView.onPause()
+                }
+            }
         }
     }
 
@@ -246,14 +254,17 @@ class VideoWatchActivity : AppCompatActivity() {
     private fun setupRecommendedRecycler() {
         recommendedAdapter = RecommendedVideoAdapter { selectedVideo ->
             if (selectedVideo.id == currentVideo.id) return@RecommendedVideoAdapter
-            if (selectedVideo.requiresAgeVerification || VideoContentSafetyFilter.isRestrictedVideo(selectedVideo)) {
+            val isRestricted = selectedVideo.requiresAgeVerification ||
+                VideoContentSafetyFilter.isRestrictedVideo(selectedVideo)
+            val adultConfirmed = AgeVerifyPreferences.isAdultConfirmed(this)
+            if (isRestricted && !adultConfirmed) {
                 return@RecommendedVideoAdapter
             }
             startActivity(
                 createIntent(
                     context = this,
                     video = selectedVideo,
-                    ageVerified = false
+                    ageVerified = isRestricted && adultConfirmed
                 )
             )
         }

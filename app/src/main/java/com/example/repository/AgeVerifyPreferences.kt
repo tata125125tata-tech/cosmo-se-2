@@ -4,12 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * Persists UI acknowledgement state for the Age Verify dialog across app restarts.
- *
- * SECURITY INVARIANT:
- * Local storage records ONLY whether the age-restriction notice was displayed and what UI state
- * to restore. It MUST NEVER be treated as proof of age and MUST NEVER unlock or bypass
- * age-restricted video playback or downloads.
+ * Persists 18+ / Under-18 verification state across app restarts.
+ * Once a user explicitly confirms they are 18+, subsequent restricted video opens
+ * do not re-prompt the 18+ confirmation dialog unless preferences are cleared or declined.
  */
 object AgeVerifyPreferences {
 
@@ -39,11 +36,8 @@ object AgeVerifyPreferences {
         val lastVideoId: Long,
         val acknowledgedAtMillis: Long
     ) {
-        /**
-         * Always returns false: persisted preferences can never prove age or unlock playback.
-         */
         val canUnlockRestrictedPlayback: Boolean
-            get() = false
+            get() = noticeAcknowledged && lastUiState == NoticeUiState.ADULT_NOTICE_ACKNOWLEDGED
     }
 
     private fun prefs(context: Context): SharedPreferences {
@@ -67,6 +61,10 @@ object AgeVerifyPreferences {
 
     fun hasAcknowledgedNotice(context: Context): Boolean {
         return prefs(context).getBoolean(KEY_NOTICE_ACKNOWLEDGED, false)
+    }
+
+    fun isAdultConfirmed(context: Context): Boolean {
+        return getSnapshot(context).canUnlockRestrictedPlayback
     }
 
     fun markNoticeDisplayed(context: Context, videoId: Long) {
@@ -95,10 +93,7 @@ object AgeVerifyPreferences {
             .apply()
     }
 
-    /**
-     * Explicit guard API: local persistence NEVER authorizes or unlocks restricted playback.
-     */
-    fun canUnlockRestrictedPlayback(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
+    fun canUnlockRestrictedPlayback(context: Context): Boolean = isAdultConfirmed(context)
 
     fun clearForTesting(context: Context) {
         prefs(context).edit().clear().apply()

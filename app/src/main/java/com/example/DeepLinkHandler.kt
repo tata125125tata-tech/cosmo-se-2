@@ -16,6 +16,8 @@ object DeepLinkHandler {
     const val EXTRA_GAME_ID = "game_id"
     const val EXTRA_GAME_NAME = "game_name"
     const val EXTRA_DEEP_LINK = "deep_link"
+    const val EXTRA_APP_URL = "app_url"
+    const val EXTRA_NOTIFICATION_TYPE = "type"
 
     private val VALID_GAME_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
 
@@ -156,12 +158,35 @@ object DeepLinkHandler {
         return DeepLinkResolution.Ignored
     }
 
+    fun resolveSafeAppUrl(rawAppUrl: String?): String? {
+        val trimmed = rawAppUrl?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        return if (UrlClassifier.isSafeHttpsUrl(trimmed)) trimmed else null
+    }
+
+    fun resolveNotificationTargetUrl(intent: Intent?): String? {
+        if (intent == null) return null
+        val extras = intent.extras
+        val rawAppUrl = extras?.getString(EXTRA_APP_URL)
+        val safeAppUrl = resolveSafeAppUrl(rawAppUrl)
+        if (safeAppUrl != null) {
+            return safeAppUrl
+        }
+        return when (val resolution = resolveFromIntent(intent)) {
+            is DeepLinkResolution.GameDetail -> resolution.targetUrl
+            is DeepLinkResolution.StoreHome -> resolution.targetUrl
+            is DeepLinkResolution.InvalidGameId -> resolution.fallbackUrl
+            DeepLinkResolution.Ignored -> null
+        }
+    }
+
     fun resolveFromIntent(intent: Intent?): DeepLinkResolution {
         if (intent == null) return DeepLinkResolution.Ignored
         val extras = intent.extras
+        val explicitAppUrl = resolveSafeAppUrl(extras?.getString(EXTRA_APP_URL))
         return resolveFromValues(
             dataUriString = intent.dataString,
-            extraDeepLink = extras?.getString(EXTRA_DEEP_LINK),
+            extraDeepLink = extras?.getString(EXTRA_DEEP_LINK) ?: explicitAppUrl,
             extraGameId = extras?.getString(EXTRA_GAME_ID),
             extraGameName = extras?.getString(EXTRA_GAME_NAME)
         )
@@ -171,31 +196,53 @@ object DeepLinkHandler {
         context: Context,
         gameId: String,
         gameName: String?,
-        deepLink: String?
+        deepLink: String?,
+        appUrl: String? = null,
+        notificationType: String? = null
     ): Intent {
+        val safeAppUrl = resolveSafeAppUrl(appUrl)
         val resolved = resolveFromValues(
-            dataUriString = deepLink,
-            extraDeepLink = deepLink,
-            extraGameId = gameId,
+            dataUriString = safeAppUrl ?: deepLink,
+            extraDeepLink = deepLink ?: safeAppUrl,
+            extraGameId = if (isValidGameId(gameId)) gameId else null,
             extraGameName = gameName
         )
-        val targetUrl = when (resolved) {
-            is DeepLinkResolution.GameDetail -> resolved.targetUrl
-            is DeepLinkResolution.StoreHome -> resolved.targetUrl
-            is DeepLinkResolution.InvalidGameId -> resolved.fallbackUrl
-            DeepLinkResolution.Ignored -> STORE_URL
+        val hasExplicitDestination = safeAppUrl != null ||
+            !deepLink.isNullOrBlank() ||
+            isValidGameId(gameId)
+        val targetUrl = if (hasExplicitDestination) {
+            safeAppUrl ?: when (resolved) {
+                is DeepLinkResolution.GameDetail -> resolved.targetUrl
+                is DeepLinkResolution.StoreHome -> resolved.targetUrl
+                is DeepLinkResolution.InvalidGameId -> resolved.fallbackUrl
+                DeepLinkResolution.Ignored -> resolveSafeAppUrl(deepLink) ?: STORE_URL
+            }
+        } else {
+            null
         }
         return Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = Uri.parse(targetUrl)
+            if (targetUrl != null) {
+                data = Uri.parse(targetUrl)
+            }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_GAME_ID, gameId)
+            if (isValidGameId(gameId)) {
+                putExtra(EXTRA_GAME_ID, gameId)
+            }
             if (!gameName.isNullOrBlank()) {
                 putExtra(EXTRA_GAME_NAME, gameName)
             }
-            putExtra(EXTRA_DEEP_LINK, targetUrl)
+            if (targetUrl != null) {
+                putExtra(EXTRA_DEEP_LINK, targetUrl)
+            }
+            if (safeAppUrl != null) {
+                putExtra(EXTRA_APP_URL, safeAppUrl)
+            }
+            if (!notificationType.isNullOrBlank()) {
+                putExtra(EXTRA_NOTIFICATION_TYPE, notificationType)
+            }
         }
     }
 

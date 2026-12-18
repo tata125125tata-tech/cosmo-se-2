@@ -25,6 +25,7 @@ import com.example.databinding.ActivitySettingsBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
 import com.example.ui.VideosActivity
+import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -83,6 +84,7 @@ class SettingsActivity : AppCompatActivity() {
         setupBackNavigation()
         observeDownloadsBadge()
         refreshPermissionAndDeviceInfo()
+        VersionGateBinder.bind(this)
     }
 
     override fun onResume() {

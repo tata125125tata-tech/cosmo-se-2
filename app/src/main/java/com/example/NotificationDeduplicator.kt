@@ -8,7 +8,11 @@ data class NewGameNotificationPayload(
     val body: String,
     val gameId: String,
     val gameName: String,
-    val deepLink: String
+    val deepLink: String,
+    val type: String? = null,
+    val appUrl: String? = null,
+    val imageUrl: String? = null,
+    val dedupId: String = gameId
 )
 
 object NotificationDeduplicator {
@@ -24,40 +28,84 @@ object NotificationDeduplicator {
         fallbackBody: String? = null
     ): NewGameNotificationPayload? {
         val rawGameId = data["game_id"]?.trim().orEmpty()
+        val rawAppUrl = data["app_url"]?.trim().orEmpty()
         val rawDeepLink = data["deep_link"]?.trim().orEmpty()
+        val rawType = data["type"]?.trim()?.takeIf { it.isNotBlank() }
+        val rawTitle = data["title"]?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackTitle?.trim()?.takeIf { it.isNotBlank() }
+        val rawMessage = data["message"]?.trim()?.takeIf { it.isNotBlank() }
+            ?: data["body"]?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackBody?.trim()?.takeIf { it.isNotBlank() }
+        val rawGameName = data["game_name"]?.trim()?.takeIf { it.isNotBlank() }
+        val safeImageUrl = data["image_url"]?.trim()?.takeIf { UrlClassifier.isSafeHttpsUrl(it) }
+
+        val safeAppUrl = DeepLinkHandler.resolveSafeAppUrl(rawAppUrl)
+        val effectiveLink = rawDeepLink.ifBlank { safeAppUrl.orEmpty() }
 
         val resolved = DeepLinkHandler.resolveFromValues(
-            dataUriString = rawDeepLink.ifBlank { null },
-            extraDeepLink = rawDeepLink.ifBlank { null },
+            dataUriString = effectiveLink.ifBlank { null },
+            extraDeepLink = effectiveLink.ifBlank { null },
             extraGameId = rawGameId.ifBlank { null },
-            extraGameName = data["game_name"]
+            extraGameName = rawGameName
         )
 
+        if (resolved is DeepLinkHandler.DeepLinkResolution.InvalidGameId) {
+            return null
+        }
+
         val validGameId: String
-        val safeDeepLink: String
+        val dedupId: String
+        val targetLink: String
+        val targetAppUrl: String?
         when (resolved) {
             is DeepLinkHandler.DeepLinkResolution.GameDetail -> {
                 validGameId = resolved.gameId
-                safeDeepLink = resolved.targetUrl
+                dedupId = resolved.gameId
+                targetLink = resolved.targetUrl
+                targetAppUrl = safeAppUrl ?: resolved.targetUrl
             }
-            else -> return null
+            is DeepLinkHandler.DeepLinkResolution.StoreHome -> {
+                val urlForKey = safeAppUrl ?: resolved.targetUrl
+                validGameId = ""
+                dedupId = "url_${abs(urlForKey.hashCode())}"
+                targetLink = resolved.targetUrl
+                targetAppUrl = safeAppUrl ?: resolved.targetUrl
+            }
+            else -> {
+                if (rawTitle == null && rawMessage == null && rawGameName == null && safeAppUrl == null) {
+                    return null
+                }
+                val contentKey = listOfNotNull(rawType, rawTitle, rawMessage, rawGameName, safeAppUrl)
+                    .joinToString("|")
+                validGameId = ""
+                dedupId = "msg_${abs(contentKey.hashCode())}"
+                targetLink = safeAppUrl.orEmpty()
+                targetAppUrl = safeAppUrl
+            }
         }
 
-        val gameName = data["game_name"]?.trim()?.takeIf { it.isNotBlank() }
-            ?: "Game #$validGameId"
-        val title = data["title"]?.trim()?.takeIf { it.isNotBlank() }
-            ?: fallbackTitle?.trim()?.takeIf { it.isNotBlank() }
-            ?: "COSMO GAME STORE"
-        val body = data["body"]?.trim()?.takeIf { it.isNotBlank() }
-            ?: fallbackBody?.trim()?.takeIf { it.isNotBlank() }
-            ?: "New Game Available: $gameName"
+        val gameName = rawGameName ?: if (resolved is DeepLinkHandler.DeepLinkResolution.GameDetail) {
+            "Game #$validGameId"
+        } else {
+            "COSMO GAME STORE"
+        }
+        val title = rawTitle ?: "COSMO GAME STORE"
+        val body = rawMessage ?: if (rawGameName != null) {
+            "New Game Available: $rawGameName"
+        } else {
+            "Tap to open COSMO GAME STORE."
+        }
 
         return NewGameNotificationPayload(
             title = title,
             body = body,
             gameId = validGameId,
             gameName = gameName,
-            deepLink = safeDeepLink
+            deepLink = targetLink,
+            type = rawType,
+            appUrl = targetAppUrl,
+            imageUrl = safeImageUrl,
+            dedupId = dedupId
         )
     }
 

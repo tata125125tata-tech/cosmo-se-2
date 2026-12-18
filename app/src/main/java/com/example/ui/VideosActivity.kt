@@ -20,6 +20,7 @@ import com.example.SettingsActivity
 import com.example.databinding.ActivityVideosBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
+import com.example.version.VersionGateBinder
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -48,6 +49,7 @@ class VideosActivity : AppCompatActivity() {
         setupBottomNavigation()
         setupBackNavigation()
         observeDownloadsBadge()
+        VersionGateBinder.bind(this)
     }
 
     override fun onResume() {

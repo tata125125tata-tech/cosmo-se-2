@@ -86,7 +86,7 @@ class VideosFragment : Fragment() {
                 b.videosAgeStatusBanner.visibility = View.VISIBLE
                 b.videosAgeStatusBanner.setText(R.string.videos_age_underage_banner)
             }
-            snapshot.noticeAcknowledged || snapshot.noticeDisplayed -> {
+            snapshot.canUnlockRestrictedPlayback -> {
                 b.videosAgeStatusBanner.visibility = View.VISIBLE
                 b.videosAgeStatusBanner.setText(R.string.videos_age_restored_banner)
             }
@@ -105,7 +105,7 @@ class VideosFragment : Fragment() {
             val confirmed = bundle.getBoolean(AgeRestrictedNoticeDialog.RESULT_CONFIRMED, false)
             @Suppress("DEPRECATION")
             val verifiedVideo = bundle.getSerializable(AgeRestrictedNoticeDialog.RESULT_VIDEO) as? Video
-            if (confirmed && verifiedVideo != null && !AgeVerifyPreferences.canUnlockRestrictedPlayback(requireContext())) {
+            if (confirmed && verifiedVideo != null) {
                 startActivity(
                     VideoWatchActivity.createIntent(
                         context = requireContext(),
@@ -125,9 +125,17 @@ class VideosFragment : Fragment() {
 
     private fun setupVideosRecycler() {
         videoAdapter = VideoAdapter { video ->
-            // Persisted preferences never unlock restricted videos; always gate restricted items via AgeRestrictedNoticeDialog
-            if (video.requiresAgeVerification || VideoContentSafetyFilter.isRestrictedVideo(video)) {
-                if (childFragmentManager.findFragmentByTag(AgeRestrictedNoticeDialog.TAG) == null) {
+            val isRestricted = video.requiresAgeVerification || VideoContentSafetyFilter.isRestrictedVideo(video)
+            if (isRestricted) {
+                if (AgeVerifyPreferences.isAdultConfirmed(requireContext())) {
+                    startActivity(
+                        VideoWatchActivity.createIntent(
+                            context = requireContext(),
+                            video = video,
+                            ageVerified = true
+                        )
+                    )
+                } else if (childFragmentManager.findFragmentByTag(AgeRestrictedNoticeDialog.TAG) == null) {
                     AgeRestrictedNoticeDialog.newInstance(video)
                         .show(childFragmentManager, AgeRestrictedNoticeDialog.TAG)
                 }

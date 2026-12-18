@@ -14,6 +14,8 @@ import com.example.repository.VideoContentSafetyFilter
 import com.example.repository.VideoRepository
 import com.example.repository.VideoResult
 import com.example.repository.VideoSortOrder
+import com.example.version.VersionControlEvaluator
+import com.example.version.VersionDisplayMode
 import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -914,5 +916,96 @@ class ExampleUnitTest {
         assertFalse(AdWebView.isPermittedAdNavigationUrl("http://insecure.example.com/ad"))
         assertFalse(AdWebView.isPermittedAdNavigationUrl("intent://open#Intent;end"))
         assertFalse(AdWebView.isPermittedAdNavigationUrl("javascript:alert(1)"))
+    }
+
+    @Test
+    fun `test 19 fcm cosmo_users payload parses type title message game_name app_url and image_url safely`() {
+        val payload = NotificationDeduplicator.parsePayload(
+            data = mapOf(
+                "type" to "new_release",
+                "title" to "New Release: Cyber Drift",
+                "message" to "Version 2.1 is now live on COSMO.",
+                "game_name" to "Cyber Drift",
+                "app_url" to "https://cosmo-game-store-adult.pages.dev/app?id=cyber-drift",
+                "image_url" to "https://cdn.example.com/banners/cyber.jpg"
+            )
+        )
+        assertNotNull(payload)
+        assertEquals("new_release", payload!!.type)
+        assertEquals("New Release: Cyber Drift", payload.title)
+        assertEquals("Version 2.1 is now live on COSMO.", payload.body)
+        assertEquals("Cyber Drift", payload.gameName)
+        assertEquals("https://cosmo-game-store-adult.pages.dev/app?id=cyber-drift", payload.appUrl)
+        assertEquals("https://cdn.example.com/banners/cyber.jpg", payload.imageUrl)
+
+        // General announcement without image_url still parses cleanly with external HTTPS app_url
+        val announcement = NotificationDeduplicator.parsePayload(
+            data = mapOf(
+                "type" to "announcement",
+                "title" to "COSMO Update",
+                "message" to "Weekend event started!",
+                "app_url" to "https://cosmo-game-store-adult.pages.dev/category/action",
+                "image_url" to "http://insecure.example.com/banner.jpg"
+            )
+        )
+        assertNotNull(announcement)
+        assertEquals("announcement", announcement!!.type)
+        assertEquals("https://cosmo-game-store-adult.pages.dev/category/action", announcement.appUrl)
+        assertNull(announcement.imageUrl)
+        assertEquals("cosmo_users", NewGamePushManager.TOPIC_COSMO_USERS)
+    }
+
+    @Test
+    fun `test 20 firestore version control blocks only exact matches when enabled and fails open on null config`() {
+        val disabledConfig = VersionControlEvaluator.parseConfig(
+            mapOf(
+                "version_control" to false,
+                "blocked_versions" to listOf("1.0.0", "1.0"),
+                "latest_version" to "1.0.1",
+                "download_url" to "https://example.com/cosmo.apk",
+                "display_mode" to "fullscreen"
+            )
+        )
+        val disabledState = VersionControlEvaluator.evaluate("1.0.0", disabledConfig)
+        assertFalse(disabledState.isBlocked)
+
+        val dialogConfig = VersionControlEvaluator.parseConfig(
+            mapOf(
+                "version_control" to true,
+                "blocked_versions" to listOf("1.0"),
+                "latest_version" to "1.0.1",
+                "download_url" to "https://example.com/cosmo.apk",
+                "display_mode" to "dialog"
+            )
+        )
+        // Must NOT block 1.0.0 or 1.0.1 when only exact "1.0" is listed
+        assertFalse(VersionControlEvaluator.evaluate("1.0.0", dialogConfig).isBlocked)
+        assertFalse(VersionControlEvaluator.evaluate("1.0.1", dialogConfig).isBlocked)
+
+        // Must block exact match "1.0" in dialog mode
+        val exactMatchDialog = VersionControlEvaluator.evaluate("1.0", dialogConfig)
+        assertTrue(exactMatchDialog.isBlocked)
+        assertEquals(VersionDisplayMode.DIALOG, exactMatchDialog.displayMode)
+        assertEquals("1.0.1", exactMatchDialog.latestVersion)
+        assertEquals("https://example.com/cosmo.apk", exactMatchDialog.downloadUrl)
+
+        // Fullscreen mode check
+        val fullscreenConfig = VersionControlEvaluator.parseConfig(
+            mapOf(
+                "version_control" to true,
+                "blocked_versions" to listOf("1.0.0"),
+                "latest_version" to "1.0.2",
+                "download_url" to "https://example.com/cosmo-1.0.2.apk",
+                "display_mode" to "fullscreen"
+            )
+        )
+        val exactMatchFullscreen = VersionControlEvaluator.evaluate("1.0.0", fullscreenConfig)
+        assertTrue(exactMatchFullscreen.isBlocked)
+        assertEquals(VersionDisplayMode.FULLSCREEN, exactMatchFullscreen.displayMode)
+
+        // Null / malformed config must never block users
+        assertFalse(VersionControlEvaluator.evaluate("1.0.0", VersionControlEvaluator.parseConfig(null)).isBlocked)
+        assertFalse(VersionControlEvaluator.isSafeDownloadUrl("http://example.com/cosmo.apk"))
+        assertTrue(VersionControlEvaluator.isSafeDownloadUrl("https://example.com/cosmo.apk"))
     }
 }

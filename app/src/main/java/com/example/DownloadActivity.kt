@@ -23,6 +23,7 @@ import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
 import com.example.ui.VideoDownloadsFragment
 import com.example.ui.VideosActivity
+import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +120,7 @@ class DownloadActivity : AppCompatActivity() {
         observeDownloads()
 
         showSection(activeSection)
+        VersionGateBinder.bind(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
