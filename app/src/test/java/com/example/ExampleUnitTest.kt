@@ -35,9 +35,9 @@ class ExampleUnitTest {
     // Test Case 1: Website normal navigation & Store URL preservation
     @Test
     fun `test 1 website normal navigation stays in Main WebView`() {
-        val home = UrlClassifier.classify("https://cosmo-game.pages.dev/")
-        val gamePage = UrlClassifier.classify("https://cosmo-game.pages.dev/app?id=132")
-        val categoryPage = UrlClassifier.classify("https://cosmo-game.pages.dev/category/action")
+        val home = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/")
+        val gamePage = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/app?id=132")
+        val categoryPage = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/category/action")
         val unknownExternal = UrlClassifier.classify("https://example.org/blog/review")
 
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, home.category)
@@ -45,15 +45,15 @@ class ExampleUnitTest {
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, categoryPage.category)
         assertEquals(UrlClassifier.Category.NORMAL_NAVIGATION, unknownExternal.category)
         assertFalse(UrlClassifier.isDesignatedAdUrl("https://example.org/blog/review"))
-        assertTrue(UrlClassifier.isTrustedStoreHost("cosmo-game.pages.dev"))
-        assertFalse(UrlClassifier.isTrustedStoreHost("evil-cosmo-game.pages.dev"))
+        assertTrue(UrlClassifier.isTrustedStoreHost("cosmo-game-store-adult.pages.dev"))
+        assertFalse(UrlClassifier.isTrustedStoreHost("evil-cosmo-game-store-adult.pages.dev"))
     }
 
     // Test Case 2: Advertisement links -> Floating Ad Browser (5s countdown, Close disabled until 5s)
     @Test
     fun `test 2 advertisement links classify as ADVERTISEMENT`() {
         val networkAd = UrlClassifier.classify("https://doubleclick.net/promo")
-        val pathAd = UrlClassifier.classify("https://cosmo-game.pages.dev/ads/banner")
+        val pathAd = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/ads/banner")
         val queryAd = UrlClassifier.classify("https://partner.example.com/offer?utm_source=cosmo_ad")
         val sponsoredAnchor = UrlClassifier.classify(
             url = "https://partner.example.com/promo",
@@ -94,7 +94,7 @@ class ExampleUnitTest {
                 rel = "sponsored"
             )
         )
-        val storeDownloadRoute = UrlClassifier.classify("https://cosmo-game.pages.dev/download/132")
+        val storeDownloadRoute = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/download/132")
 
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, mediafirePage.category)
         assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, mediafireLandingWithApkExt.category)
@@ -235,15 +235,15 @@ class ExampleUnitTest {
     // Test Case 4: Direct APK/XAPK/OBB download links -> Native Download Engine (Priority 1 > Hosting & Ads)
     @Test
     fun `test 4 direct apk xapk and obb links classify as DIRECT_DOWNLOAD`() {
-        val directApk = UrlClassifier.classify("https://cosmo-game.pages.dev/files/space-runner.apk")
+        val directApk = UrlClassifier.classify("https://cosmo-game-store-adult.pages.dev/files/space-runner.apk")
         val apkInsideAdsPath = UrlClassifier.classify("https://cdn.example.com/ads/space-runner.apk")
         val mimeApk = UrlClassifier.classify(
-            url = "https://cosmo-game.pages.dev/download/132",
+            url = "https://cosmo-game-store-adult.pages.dev/download/132",
             mimeType = "application/vnd.android.package-archive",
             contentDisposition = "attachment; filename=\"SpaceRunner_v1.2.apk\""
         )
         val rfc5987Apk = UrlClassifier.classify(
-            url = "https://cosmo-game.pages.dev/download/132",
+            url = "https://cosmo-game-store-adult.pages.dev/download/132",
             contentDisposition = "attachment; filename*=UTF-8''Space%20Runner%20v2.apk"
         )
         val xapkUrl = UrlClassifier.classify("https://cdn.example.com/game-bundle.xapk")
@@ -321,27 +321,27 @@ class ExampleUnitTest {
     // Test Case 6 & 7: Deep links (app open & app closed) + invalid/missing game IDs
     @Test
     fun `test 6 and 7 android app links resolve valid game IDs and handle invalid IDs safely`() {
-        val validDetail = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game.pages.dev/app?id=132")
+        val validDetail = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game-store-adult.pages.dev/app?id=132")
         assertTrue(validDetail is DeepLinkHandler.DeepLinkResolution.GameDetail)
         val detail = validDetail as DeepLinkHandler.DeepLinkResolution.GameDetail
         assertEquals("132", detail.gameId)
-        assertEquals("https://cosmo-game.pages.dev/app?id=132", detail.targetUrl)
+        assertEquals("https://cosmo-game-store-adult.pages.dev/app?id=132", detail.targetUrl)
 
-        val validPathDetail = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game.pages.dev/app/cyber-drift_2")
+        val validPathDetail = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game-store-adult.pages.dev/app/cyber-drift_2")
         assertTrue(validPathDetail is DeepLinkHandler.DeepLinkResolution.GameDetail)
         assertEquals(
-            "https://cosmo-game.pages.dev/app?id=cyber-drift_2",
+            "https://cosmo-game-store-adult.pages.dev/app?id=cyber-drift_2",
             (validPathDetail as DeepLinkHandler.DeepLinkResolution.GameDetail).targetUrl
         )
 
-        val missingId = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game.pages.dev/app")
+        val missingId = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game-store-adult.pages.dev/app")
         assertTrue(missingId is DeepLinkHandler.DeepLinkResolution.InvalidGameId)
         assertEquals(
             DeepLinkHandler.STORE_URL,
             (missingId as DeepLinkHandler.DeepLinkResolution.InvalidGameId).fallbackUrl
         )
 
-        val invalidId = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game.pages.dev/app?id=../../etc/passwd")
+        val invalidId = DeepLinkHandler.parseStoreDeepLink("https://cosmo-game-store-adult.pages.dev/app?id=../../etc/passwd")
         assertTrue(invalidId is DeepLinkHandler.DeepLinkResolution.InvalidGameId)
         assertEquals(
             DeepLinkHandler.STORE_URL,
@@ -361,7 +361,7 @@ class ExampleUnitTest {
                 "body" to "New Game Available: Cyber Drift",
                 "game_id" to "132",
                 "game_name" to "Cyber Drift",
-                "deep_link" to "https://cosmo-game.pages.dev/app?id=132"
+                "deep_link" to "https://cosmo-game-store-adult.pages.dev/app?id=132"
             )
         )
         assertNotNull(payload)
@@ -369,7 +369,7 @@ class ExampleUnitTest {
         assertEquals("New Game Available: Cyber Drift", payload.body)
         assertEquals("132", payload.gameId)
         assertEquals("Cyber Drift", payload.gameName)
-        assertEquals("https://cosmo-game.pages.dev/app?id=132", payload.deepLink)
+        assertEquals("https://cosmo-game-store-adult.pages.dev/app?id=132", payload.deepLink)
 
         // Invalid game ID in push payload is rejected safely
         assertNull(
@@ -398,13 +398,13 @@ class ExampleUnitTest {
     fun `test 9 notification click values resolve to exact game detail url`() {
         val resolvedFromNotification = DeepLinkHandler.resolveFromValues(
             dataUriString = null,
-            extraDeepLink = "https://cosmo-game.pages.dev/app?id=132",
+            extraDeepLink = "https://cosmo-game-store-adult.pages.dev/app?id=132",
             extraGameId = "132",
             extraGameName = "Cyber Drift"
         )
         assertTrue(resolvedFromNotification is DeepLinkHandler.DeepLinkResolution.GameDetail)
         assertEquals(
-            "https://cosmo-game.pages.dev/app?id=132",
+            "https://cosmo-game-store-adult.pages.dev/app?id=132",
             (resolvedFromNotification as DeepLinkHandler.DeepLinkResolution.GameDetail).targetUrl
         )
 
@@ -416,7 +416,7 @@ class ExampleUnitTest {
         )
         assertTrue(resolvedFromGameIdOnly is DeepLinkHandler.DeepLinkResolution.GameDetail)
         assertEquals(
-            "https://cosmo-game.pages.dev/app?id=405",
+            "https://cosmo-game-store-adult.pages.dev/app?id=405",
             (resolvedFromGameIdOnly as DeepLinkHandler.DeepLinkResolution.GameDetail).targetUrl
         )
     }

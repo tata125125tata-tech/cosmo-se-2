@@ -74,7 +74,7 @@ data class DownloadItem(
     val hostName: String
         get() = runCatching { Uri.parse(url).host.orEmpty() }
             .getOrDefault("")
-            .ifBlank { "cosmo-game.pages.dev" }
+            .ifBlank { UrlClassifier.TRUSTED_STORE_HOST }
 
     val displayGameName: String
         get() = when {

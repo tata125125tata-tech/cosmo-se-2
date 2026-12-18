@@ -43,7 +43,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="cosmo-game.pages.dev" />
+                    android:host="cosmo-game-store-adult.pages.dev" />
             </intent-filter>
         </activity>
 

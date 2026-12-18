@@ -4,7 +4,7 @@
 
 Deploy `docs/assetlinks.json` to your Cloudflare Pages / web host at:
 
-`https://cosmo-game.pages.dev/.well-known/assetlinks.json`
+`https://cosmo-game-store-adult.pages.dev/.well-known/assetlinks.json`
 
 Requirements:
 - Served over **HTTPS** with `Content-Type: application/json` and HTTP `200 OK` (no redirects).
@@ -69,7 +69,7 @@ When your Cosmo Game Store upload backend finishes publishing a new game (for ex
       "body": "New Game Available: Cyber Drift 2099",
       "game_id": "132",
       "game_name": "Cyber Drift 2099",
-      "deep_link": "https://cosmo-game.pages.dev/app?id=132"
+      "deep_link": "https://cosmo-game-store-adult.pages.dev/app?id=132"
     },
     "android": {
       "priority": "high",

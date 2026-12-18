@@ -6,8 +6,8 @@ import java.util.Locale
 
 object UrlClassifier {
 
-    const val STORE_URL = "https://cosmo-game.pages.dev/"
-    const val TRUSTED_STORE_HOST = "cosmo-game.pages.dev"
+    const val STORE_URL = "https://cosmo-game-store-adult.pages.dev/"
+    const val TRUSTED_STORE_HOST = "cosmo-game-store-adult.pages.dev"
 
     /**
      * Strict link classification priority:
@@ -309,7 +309,7 @@ object UrlClassifier {
         }
 
         // Priority 2: DOWNLOAD_HOSTING_PAGE (Designated game download hosting page)
-        // Normal store catalog/detail routes like https://cosmo-game.pages.dev/app?id=132 stay NORMAL_NAVIGATION
+        // Normal store catalog/detail routes like https://cosmo-game-store-adult.pages.dev/app?id=132 stay NORMAL_NAVIGATION
         val hasSignedParam = SIGNED_QUERY_KEYS.any { queryParams.containsKey(it) } && !isWebPageExtension(path)
         val isExternalDownloadFlow = !isTrustedStore &&
             !isExplicitAdHost(host) &&

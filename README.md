@@ -1,6 +1,6 @@
 # COSMO GAME STORE
 
-Native Android application for [Cosmo Game Store](https://cosmo-game.pages.dev/), repository: `tata125125tata-tech/cosmo-se-2`.
+Native Android application for [Cosmo Game Store](https://cosmo-game-store-adult.pages.dev/), repository: `tata125125tata-tech/cosmo-se-2`.
 
 ## Direct Debug APK Download
 
