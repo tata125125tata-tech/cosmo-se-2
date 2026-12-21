@@ -125,11 +125,21 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="settings_version_format">v%1$s (%2$d)</string>
+    <string name="settings_package_format">ID: %1$s</string>
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_desc">Choose light, dark, or match your device theme</string>
     <string name="theme_follow_system">Follow System</string>
     <string name="theme_light">Light Mode</string>
     <string name="theme_dark">Dark Mode</string>
+    <string name="theme_seg_system">System</string>
+    <string name="theme_seg_light">Light</string>
+    <string name="theme_seg_dark">Dark</string>
+
+    <string name="settings_badge_allowed">Allowed</string>
+    <string name="settings_badge_denied">Denied</string>
+    <string name="settings_badge_required">Required</string>
 
     <string name="settings_section_notifications">Notifications</string>
     <string name="settings_new_game_notif_title">New Game Notifications</string>
@@ -141,43 +151,45 @@
     <string name="settings_new_game_status_awaiting_backend">FCM token ready; awaiting backend registration endpoint</string>
     <string name="settings_new_game_status_registered">Subscribed for new game push notifications</string>
     <string name="settings_new_game_status_sync_retry">Token saved locally; backend sync will retry automatically</string>
-    <string name="settings_system_notif_title">Open Android Notification Settings</string>
-    <string name="settings_system_notif_desc">Manage system notification channels and sound preferences</string>
+    <string name="settings_system_notif_title">System Notification Settings</string>
+    <string name="settings_system_notif_desc">Manage Android channels, sound, and banners</string>
 
-    <string name="settings_section_downloads">Download Settings</string>
+    <string name="settings_section_downloads">Downloads</string>
     <string name="settings_download_location_title">Download Location</string>
     <string name="settings_wifi_only_title">Wi-Fi Only Downloads</string>
-    <string name="settings_wifi_only_desc">Pause or hold downloads when only mobile data is available</string>
-    <string name="settings_mobile_data_title">Allow Mobile Data Downloads</string>
-    <string name="settings_mobile_data_desc">Permit package downloads over cellular connections</string>
+    <string name="settings_wifi_only_desc">Hold downloads when only mobile data is available</string>
+    <string name="settings_mobile_data_title">Allow Mobile Data</string>
+    <string name="settings_mobile_data_desc">Permit file downloads over cellular connections</string>
     <string name="settings_resumable_engine_title">Resumable HTTP Engine</string>
-    <string name="settings_resumable_engine_desc">Enable pause and byte-range resume for supported servers; uses Android DownloadManager when disabled</string>
-    <string name="settings_notifications_title">Notification Permission Status</string>
+    <string name="settings_resumable_engine_desc">Pause and resume supported servers with byte ranges</string>
+    <string name="settings_notifications_title">Notification Permission</string>
+    <string name="settings_notifications_desc">Download progress and new game alerts</string>
     <string name="settings_notifications_granted">Allowed — Downloads and new game alerts permitted</string>
     <string name="settings_notifications_missing">Denied — Tap to allow notifications or open Android settings</string>
     <string name="settings_open_downloads_title">Manage Downloads</string>
-    <string name="settings_open_downloads_desc">View offline history, active transfers, and downloaded packages</string>
+    <string name="settings_open_downloads_desc">Active transfers, history, and saved packages</string>
     <string name="settings_clear_cache_title">Clear WebView Cache</string>
-    <string name="settings_clear_cache_desc">Clear cached web files while keeping login cookies and download records</string>
+    <string name="settings_clear_cache_desc">Free cached web files while keeping logins and history</string>
     <string name="settings_cache_cleared">WebView cache cleared.</string>
 
-    <string name="settings_section_installation">Installation Settings</string>
+    <string name="settings_section_installation">Installation</string>
     <string name="settings_install_perm_title">Unknown App Installation</string>
+    <string name="settings_install_perm_desc">Launch the system installer for APK and XAPK files</string>
     <string name="settings_install_perm_granted">Allowed — Ready to launch system APK/XAPK installer</string>
     <string name="settings_install_perm_missing">Not allowed — Tap to open Android installation settings</string>
     <string name="settings_xapk_support_title">XAPK &amp; Split APK Support</string>
-    <string name="settings_xapk_support_desc">Supported via Android PackageInstaller multi-APK sessions with ZIP path-traversal verification</string>
+    <string name="settings_xapk_support_desc">Multi-APK PackageInstaller sessions with path validation</string>
     <string name="settings_obb_support_title">OBB Storage Access</string>
     <string name="settings_open_install_settings_title">Open Android Installation Settings</string>
 
-    <string name="settings_section_device">Device Information</string>
-    <string name="settings_device_android">Android Version</string>
-    <string name="settings_device_model">Device Model</string>
-    <string name="settings_device_abi">CPU Architectures</string>
-    <string name="settings_device_storage">Available Storage</string>
+    <string name="settings_section_device">Device Info</string>
+    <string name="settings_device_android">Android</string>
+    <string name="settings_device_model">Model</string>
+    <string name="settings_device_abi">CPU ABI</string>
+    <string name="settings_device_storage">Free Storage</string>
     <string name="settings_app_version">Application Version</string>
 
-    <string name="settings_section_application">Application</string>
+    <string name="settings_section_application">About &amp; Legal</string>
     <string name="settings_about_title">About</string>
     <string name="settings_about_body">COSMO GAME STORE loads the official Cosmo Game Store web interface inside Android WebView and provides native background downloading, Room offline history, and FileProvider/PackageInstaller APK &amp; XAPK installation.</string>
     <string name="settings_licenses_title">Open Source Licenses</string>

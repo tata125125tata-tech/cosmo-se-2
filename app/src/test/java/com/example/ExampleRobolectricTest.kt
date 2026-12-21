@@ -651,4 +651,41 @@ class ExampleRobolectricTest {
 
         controller.pause().stop().destroy()
     }
+
+    @Test
+    fun `settings screen shows version 1_0_1v, package id, segmented theme selector, and toggles`() {
+        ThemeManager.setThemeMode(context, ThemeManager.ThemeMode.FOLLOW_SYSTEM)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        val activity = controller.get()
+
+        val versionText = activity.findViewById<TextView>(R.id.settingsVersionSummary).text.toString()
+        val packageText = activity.findViewById<TextView>(R.id.settingsPackageNameText).text.toString()
+        assertEquals("v1.0.1v (2)", versionText)
+        assertEquals("ID: ${BuildConfig.APPLICATION_ID}", packageText)
+
+        val toggleGroup = activity.findViewById<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.themeToggleGroup)
+        assertEquals(R.id.btnThemeSystem, toggleGroup.checkedButtonId)
+
+        activity.findViewById<MaterialButton>(R.id.btnThemeDark).performClick()
+        assertEquals(ThemeManager.ThemeMode.DARK, ThemeManager.getThemeMode(context))
+
+        activity.findViewById<MaterialButton>(R.id.btnThemeLight).performClick()
+        assertEquals(ThemeManager.ThemeMode.LIGHT, ThemeManager.getThemeMode(context))
+
+        activity.findViewById<MaterialButton>(R.id.btnThemeSystem).performClick()
+        assertEquals(ThemeManager.ThemeMode.FOLLOW_SYSTEM, ThemeManager.getThemeMode(context))
+
+        val wifiSwitch = activity.findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchWifiOnly)
+        val initialWifi = wifiSwitch.isChecked
+        activity.findViewById<View>(R.id.settingsWifiOnlyRow).performClick()
+        assertEquals(!initialWifi, wifiSwitch.isChecked)
+
+        val androidVal = activity.findViewById<TextView>(R.id.settingsDeviceAndroidText).text.toString()
+        assertTrue(androidVal.startsWith("Android "))
+
+        controller.pause().stop().destroy()
+    }
 }

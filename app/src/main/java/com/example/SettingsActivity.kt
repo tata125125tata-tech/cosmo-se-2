@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +10,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
 import android.text.format.Formatter
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -105,19 +107,25 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun setupAppearanceControls() {
-        when (ThemeManager.getThemeMode(this)) {
-            ThemeManager.ThemeMode.FOLLOW_SYSTEM -> binding.radioThemeSystem.isChecked = true
-            ThemeManager.ThemeMode.LIGHT -> binding.radioThemeLight.isChecked = true
-            ThemeManager.ThemeMode.DARK -> binding.radioThemeDark.isChecked = true
+        var syncingTheme = true
+        val initialCheckedId = when (ThemeManager.getThemeMode(this)) {
+            ThemeManager.ThemeMode.FOLLOW_SYSTEM -> R.id.btnThemeSystem
+            ThemeManager.ThemeMode.LIGHT -> R.id.btnThemeLight
+            ThemeManager.ThemeMode.DARK -> R.id.btnThemeDark
         }
+        binding.themeToggleGroup.check(initialCheckedId)
+        syncingTheme = false
 
-        binding.themeRadioGroup.setOnCheckedChangeListener { _, checkedId ->
+        binding.themeToggleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || syncingTheme) return@addOnButtonCheckedListener
             val selectedMode = when (checkedId) {
-                R.id.radioThemeLight -> ThemeManager.ThemeMode.LIGHT
-                R.id.radioThemeDark -> ThemeManager.ThemeMode.DARK
+                R.id.btnThemeLight -> ThemeManager.ThemeMode.LIGHT
+                R.id.btnThemeDark -> ThemeManager.ThemeMode.DARK
                 else -> ThemeManager.ThemeMode.FOLLOW_SYSTEM
             }
-            ThemeManager.setThemeMode(this, selectedMode)
+            if (selectedMode != ThemeManager.getThemeMode(this)) {
+                ThemeManager.setThemeMode(this, selectedMode)
+            }
         }
     }
 
@@ -135,6 +143,10 @@ class SettingsActivity : AppCompatActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             refreshPermissionAndDeviceInfo()
+        }
+
+        binding.settingsNewGameNotifRow.setOnClickListener {
+            binding.switchNewGameNotifications.toggle()
         }
 
         binding.settingsNotifRow.setOnClickListener {
@@ -211,6 +223,18 @@ class SettingsActivity : AppCompatActivity() {
             ThemeManager.setPreferResumableEngine(this, isChecked)
         }
 
+        binding.settingsWifiOnlyRow.setOnClickListener {
+            binding.switchWifiOnly.toggle()
+        }
+
+        binding.settingsMobileDataRow.setOnClickListener {
+            binding.switchMobileData.toggle()
+        }
+
+        binding.settingsResumableRow.setOnClickListener {
+            binding.switchResumableEngine.toggle()
+        }
+
         binding.settingsManageDownloadsRow.setOnClickListener {
             val intent = Intent(this, DownloadActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -260,7 +284,9 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupApplicationRows() {
         binding.settingsVersionSummary.text =
-            "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            getString(R.string.settings_version_format, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        binding.settingsPackageNameText.text =
+            getString(R.string.settings_package_format, BuildConfig.APPLICATION_ID)
 
         binding.settingsAboutRow.setOnClickListener {
             MaterialAlertDialogBuilder(this)
@@ -290,45 +316,57 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun refreshPermissionAndDeviceInfo() {
         val canInstall = InstallHelper.canRequestPackageInstalls(this)
-        binding.settingsInstallPermStatus.text = getString(
-            if (canInstall) R.string.settings_install_perm_granted
-            else R.string.settings_install_perm_missing
-        )
-        binding.settingsInstallPermStatus.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (canInstall) R.color.cosmo_success else R.color.cosmo_warning
-            )
+        applyStatusPill(
+            badge = binding.settingsInstallPermStatus,
+            granted = canInstall,
+            grantedLabelRes = R.string.settings_badge_allowed,
+            deniedLabelRes = R.string.settings_badge_required
         )
 
         val notifGranted = DownloadNotificationHelper.areNotificationsAllowed(this)
-        binding.settingsNotifStatus.text = getString(
-            if (notifGranted) R.string.settings_notifications_granted
-            else R.string.settings_notifications_missing
-        )
-        binding.settingsNotifStatus.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (notifGranted) R.color.cosmo_success else R.color.cosmo_warning
-            )
+        applyStatusPill(
+            badge = binding.settingsNotifStatus,
+            granted = notifGranted,
+            grantedLabelRes = R.string.settings_badge_allowed,
+            deniedLabelRes = R.string.settings_badge_denied
         )
         binding.settingsNewGamePushStatus.text = NewGamePushManager.getPushStatusSummary(this)
 
         binding.settingsObbPermStatus.text = ObbManager.getObbAccessSummary(this)
 
         binding.settingsDeviceAndroidText.text =
-            "${getString(R.string.settings_device_android)}: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         binding.settingsDeviceModelText.text =
-            "${getString(R.string.settings_device_model)}: ${Build.MANUFACTURER} ${Build.MODEL}"
+            "${Build.MANUFACTURER} ${Build.MODEL}"
         binding.settingsDeviceAbiText.text =
-            "${getString(R.string.settings_device_abi)}: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
+            Build.SUPPORTED_ABIS.joinToString(", ")
 
         val availableBytes = runCatching {
             val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
             StatFs(dir.absolutePath).availableBytes
         }.getOrDefault(0L)
         binding.settingsDeviceStorageText.text =
-            "${getString(R.string.settings_device_storage)}: ${Formatter.formatShortFileSize(this, availableBytes)} free"
+            "${Formatter.formatShortFileSize(this, availableBytes)} free"
+    }
+
+    private fun applyStatusPill(
+        badge: TextView,
+        granted: Boolean,
+        grantedLabelRes: Int,
+        deniedLabelRes: Int
+    ) {
+        badge.text = getString(if (granted) grantedLabelRes else deniedLabelRes)
+        badge.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (granted) R.color.cosmo_success else R.color.cosmo_warning
+            )
+        )
+        val bgColor = ContextCompat.getColor(
+            this,
+            if (granted) R.color.cosmo_success_container else R.color.cosmo_warning_container
+        )
+        ViewCompat.setBackgroundTintList(badge, ColorStateList.valueOf(bgColor))
     }
 
     private fun setupBottomNavigation() {
