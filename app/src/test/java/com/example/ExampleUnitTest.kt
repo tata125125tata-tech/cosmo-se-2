@@ -14,6 +14,12 @@ import com.example.repository.VideoContentSafetyFilter
 import com.example.repository.VideoRepository
 import com.example.repository.VideoResult
 import com.example.repository.VideoSortOrder
+import com.example.model.Comic
+import com.example.model.ComicChapter
+import com.example.model.XvcomicUtils
+import com.example.network.ComicApiJsonParser
+import com.example.repository.ComicRepository
+import com.example.repository.ComicResult
 import com.example.version.VersionControlEvaluator
 import com.example.version.VersionDisplayMode
 import com.google.gson.JsonPrimitive
@@ -1007,5 +1013,197 @@ class ExampleUnitTest {
         assertFalse(VersionControlEvaluator.evaluate("1.0.0", VersionControlEvaluator.parseConfig(null)).isBlocked)
         assertFalse(VersionControlEvaluator.isSafeDownloadUrl("http://example.com/cosmo.apk"))
         assertTrue(VersionControlEvaluator.isSafeDownloadUrl("https://example.com/cosmo.apk"))
+    }
+
+    // Test Case 22: Xvcomic parser normalization and exact ordering preservation
+    @Test
+    fun `test 22 xvcomic parser normalizes fields, filters empty chapters, falls back to images, and preserves exact order`() {
+        val rawJson = """
+            [
+              {
+                "id": "101",
+                "title": "Ordered Tale",
+                "cover_url": "https://cdn.example.com/cover101.jpg",
+                "tags": ["Fantasy", "", 42, "Drama"],
+                "created_at": 1700000100,
+                "chapters": [
+                  { "name": "Prologue", "images": ["https://cdn.example.com/p3.jpg", "", "https://cdn.example.com/p1.jpg", "https://cdn.example.com/p2.jpg"] },
+                  { "name": "Empty Chapter", "images": ["", null] },
+                  { "name": "", "images": ["https://cdn.example.com/c2_b.jpg", "https://cdn.example.com/c2_a.jpg"] }
+                ]
+              },
+              {
+                "id": null,
+                "title": 999,
+                "cover_url": null,
+                "tags": "invalid-not-array",
+                "created_at": 1700000200,
+                "chapters": [],
+                "images": ["https://cdn.example.com/single_9.jpg", "https://cdn.example.com/single_1.jpg"]
+              },
+              {
+                "id": 3,
+                "title": "No Pages",
+                "created_at": "invalid"
+              }
+            ]
+        """.trimIndent()
+
+        val comics = ComicApiJsonParser.parseComicsArray(rawJson)
+        assertEquals(3, comics.size)
+
+        // Sorted descending by created_at: 1700000200, 1700000100, 0
+        assertEquals(0L, comics[0].id)
+        assertEquals("Untitled", comics[0].title)
+        assertEquals("", comics[0].coverUrl)
+        assertTrue(comics[0].tags.isEmpty())
+        assertEquals(1, comics[0].chapters.size)
+        assertEquals("Chapter 1", comics[0].chapters[0].name)
+        assertEquals(
+            listOf("https://cdn.example.com/single_9.jpg", "https://cdn.example.com/single_1.jpg"),
+            comics[0].chapters[0].images
+        )
+
+        val ordered = comics[1]
+        assertEquals(101L, ordered.id)
+        assertEquals("Ordered Tale", ordered.title)
+        assertEquals(listOf("Fantasy", "Drama"), ordered.tags)
+        assertEquals(2, ordered.chapters.size)
+        assertEquals("Prologue", ordered.chapters[0].name)
+        // Exact non-alphabetical order must be preserved
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/p3.jpg",
+                "https://cdn.example.com/p1.jpg",
+                "https://cdn.example.com/p2.jpg"
+            ),
+            ordered.chapters[0].images
+        )
+        // Third original element (index 2) gets fallback name "Chapter 3"
+        assertEquals("Chapter 3", ordered.chapters[1].name)
+        assertEquals(
+            listOf("https://cdn.example.com/c2_b.jpg", "https://cdn.example.com/c2_a.jpg"),
+            ordered.chapters[1].images
+        )
+
+        assertEquals(3L, comics[2].id)
+        assertEquals(0L, comics[2].createdAt)
+        assertTrue(comics[2].chapters.isEmpty())
+    }
+
+    // Test Case 23: Non-array rejection and fileType matching
+    @Test
+    fun `test 23 xvcomic parser rejects non-array json and fileType matches archive extensions`() {
+        var threwForObject = false
+        try {
+            ComicApiJsonParser.parseComicsArray("""{"comics":[]}""")
+        } catch (e: IllegalStateException) {
+            threwForObject = e.message == "Unexpected response"
+        }
+        assertTrue(threwForObject)
+
+        var threwForMalformed = false
+        try {
+            ComicApiJsonParser.parseComicsArray("{not json")
+        } catch (e: IllegalStateException) {
+            threwForMalformed = e.message == "Unexpected response"
+        }
+        assertTrue(threwForMalformed)
+
+        assertEquals("PDF", XvcomicUtils.fileType("https://cdn.example.com/book.pdf?token=1#page=2"))
+        assertEquals("CBZ", XvcomicUtils.fileType("https://cdn.example.com/vol1.CBZ"))
+        assertEquals("CBR", XvcomicUtils.fileType("https://cdn.example.com/vol2.cbr?dl=1"))
+        assertEquals("ZIP", XvcomicUtils.fileType("https://cdn.example.com/pack.zip"))
+        assertEquals("RAR", XvcomicUtils.fileType("https://cdn.example.com/pack.rar"))
+        assertEquals("7Z", XvcomicUtils.fileType("https://cdn.example.com/pack.7z"))
+        assertEquals("File", XvcomicUtils.fileType("https://cdn.example.com/image.jpg"))
+        assertEquals("File", XvcomicUtils.fileType(""))
+    }
+
+    // Test Case 24: ComicRepository cache, clear-on-failure, refresh, and search
+    @Test
+    fun `test 24 comic repository caches success, clears on failure, refreshes, and searches title and tags`(): Unit = runBlocking {
+        var callCount = 0
+        var shouldFail = false
+        val sampleComics = listOf(
+            Comic(1L, "Starlight Odyssey", "https://cdn.example.com/1.jpg", listOf("Sci-Fi", "Action"), listOf(ComicChapter("Ch 1", listOf("https://cdn.example.com/p1.jpg"))), 200L),
+            Comic(2L, "Quiet Harbor", "https://cdn.example.com/2.jpg", listOf("Slice of Life", "Mystery"), listOf(ComicChapter("Ch 1", listOf("https://cdn.example.com/p2.jpg"))), 100L)
+        )
+        val repo = ComicRepository {
+            callCount++
+            if (shouldFail) throw IllegalStateException("Request failed")
+            sampleComics
+        }
+
+        val first = repo.fetchComics()
+        assertTrue(first is ComicResult.Success)
+        assertEquals(1, callCount)
+
+        // Second call uses cache
+        val second = repo.fetchComics()
+        assertTrue(second is ComicResult.Success)
+        assertEquals(1, callCount)
+
+        // Search filters by title and tags
+        assertEquals(listOf(1L), repo.filterAndSearch(sampleComics, "starlight").map { it.id })
+        assertEquals(listOf(2L), repo.filterAndSearch(sampleComics, "mystery").map { it.id })
+        assertEquals(listOf(1L, 2L), repo.filterAndSearch(sampleComics, " ").map { it.id })
+
+        // Force refresh failure clears cache
+        shouldFail = true
+        val failed = repo.fetchComics(forceRefresh = true)
+        assertTrue(failed is ComicResult.Error)
+        assertEquals(2, callCount)
+
+        // Next call retries instead of returning stale cache
+        shouldFail = false
+        val recovered = repo.fetchComics(forceRefresh = false)
+        assertTrue(recovered is ComicResult.Success)
+        assertEquals(3, callCount)
+    }
+
+    // Test Case 25: Itch.io main store, Cosmo store trust, and all-file native download classification
+    @Test
+    fun `test 25 itch io main store, cosmo store trust, and all file types allowed for native download`() {
+        assertEquals("https://itch.io/games/platform-android/tag-adult", UrlClassifier.ITCH_STORE_URL)
+        assertEquals("https://itch.io/games/platform-android/tag-adult", UrlClassifier.STORE_URL)
+        assertEquals("https://cosmo-game-store-adult.pages.dev/", UrlClassifier.COSMO_STORE_URL)
+
+        // Both stores and their subdomains are trusted in-store hosts
+        assertTrue(UrlClassifier.isTrustedStoreHost("itch.io"))
+        assertTrue(UrlClassifier.isTrustedStoreHost("creator.itch.io"))
+        assertTrue(UrlClassifier.isTrustedStoreHost("cosmo-game-store-adult.pages.dev"))
+        assertFalse(UrlClassifier.isTrustedStoreHost("evil-itch.io"))
+        assertFalse(UrlClassifier.isTrustedStoreHost("evil-cosmo-game-store-adult.pages.dev"))
+
+        // Deep link fallback stays on Cosmo Game Store
+        assertEquals(UrlClassifier.COSMO_STORE_URL, DeepLinkHandler.STORE_URL)
+
+        // Itch.io file routes probe headers; CDN and non-APK archives classify as direct native downloads
+        val itchFileRoute = UrlClassifier.classify("https://creator.itch.io/sample-game/file/12345")
+        assertEquals(UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE, itchFileRoute.category)
+        assertTrue(itchFileRoute.shouldProbeHeaders)
+
+        val zipDownload = UrlClassifier.classify("https://v6p9d9t4.ssl.hwcdn.net/files/game-build.zip")
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, zipDownload.category)
+
+        val rarDownload = UrlClassifier.classify(
+            url = "https://cdn.example.com/files/archive",
+            mimeType = "application/vnd.rar"
+        )
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, rarDownload.category)
+
+        val sevenZDownload = UrlClassifier.classify("https://cdn.example.com/files/pack.7z")
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, sevenZDownload.category)
+
+        val pdfDownload = UrlClassifier.classify("https://cdn.example.com/docs/manual.pdf")
+        assertEquals(UrlClassifier.Category.DIRECT_DOWNLOAD, pdfDownload.category)
+
+        // HTML stays navigation / never treated as a downloadable MIME
+        assertFalse(UrlClassifier.isAnyDownloadMime("text/html"))
+        assertFalse(UrlClassifier.isAnyDownloadMime("application/xhtml+xml"))
+        assertTrue(UrlClassifier.isAnyDownloadMime("application/x-rar-compressed"))
+        assertTrue(UrlClassifier.isAnyDownloadMime("application/x-7z-compressed"))
+        assertTrue(UrlClassifier.isAnyDownloadMime("video/mp4"))
     }
 }

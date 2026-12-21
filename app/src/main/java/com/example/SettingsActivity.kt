@@ -24,7 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.databinding.ActivitySettingsBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
-import com.example.ui.VideosActivity
+import com.example.ui.ImagesActivity
 import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.flow.combine
@@ -346,8 +346,8 @@ class SettingsActivity : AppCompatActivity() {
                     startActivity(intent)
                     false
                 }
-                R.id.nav_videos -> {
-                    val intent = Intent(this, VideosActivity::class.java).apply {
+                R.id.nav_images -> {
+                    val intent = Intent(this, ImagesActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     }
                     startActivity(intent)

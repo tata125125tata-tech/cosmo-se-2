@@ -2,14 +2,14 @@
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/videosActivityRoot"
+    android:id="@+id/imagesActivityRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/cosmo_surface"
-    tools:context=".ui.VideosActivity">
+    tools:context=".ui.ImagesActivity">
 
     <View
-        android:id="@+id/videosTopInsetSpacer"
+        android:id="@+id/imagesTopInsetSpacer"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="@color/cosmo_surface"
@@ -18,16 +18,16 @@
         app:layout_constraintTop_toTopOf="parent" />
 
     <androidx.fragment.app.FragmentContainerView
-        android:id="@+id/videosFragmentContainer"
+        android:id="@+id/imagesFragmentContainer"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintBottom_toTopOf="@id/videosBottomNavigation"
+        app:layout_constraintBottom_toTopOf="@id/imagesBottomNavigation"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/videosTopInsetSpacer" />
+        app:layout_constraintTop_toBottomOf="@id/imagesTopInsetSpacer" />
 
     <com.google.android.material.bottomnavigation.BottomNavigationView
-        android:id="@+id/videosBottomNavigation"
+        android:id="@+id/imagesBottomNavigation"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:background="@color/cosmo_surface"

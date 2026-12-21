@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/cosmo_surface_variant">
+
+    <ImageView
+        android:id="@+id/comicPageImage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
+        android:contentDescription="@string/comics_cd_cover"
+        android:minHeight="240dp"
+        android:scaleType="fitCenter" />
+
+    <!-- Subtle loading spinner while page downloads -->
+    <com.google.android.material.progressindicator.CircularProgressIndicator
+        android:id="@+id/comicPageLoading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:indicatorColor="@color/cosmo_primary"
+        tools:visibility="visible" />
+
+    <!-- Tap-to-retry overlay if a page fails or URL is invalid -->
+    <LinearLayout
+        android:id="@+id/comicPageErrorLayout"
+        android:layout_width="match_parent"
+        android:layout_height="220dp"
+        android:background="@color/cosmo_surface_container"
+        android:clickable="true"
+        android:focusable="true"
+        android:foreground="?attr/selectableItemBackground"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone"
+        tools:visibility="gone">
+
+        <ImageView
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_retry"
+            app:tint="@color/cosmo_text_secondary" />
+
+        <TextView
+            android:id="@+id/comicPageErrorText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/cosmo_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            tools:text="Page 3 failed to load" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="@string/comics_reader_tap_retry"
+            android:textColor="@color/cosmo_primary"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Discreet page badge in top-end corner -->
+    <TextView
+        android:id="@+id/comicPageNumberBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="8dp"
+        android:alpha="0.72"
+        android:background="@drawable/bg_comic_badge"
+        android:paddingStart="6dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="2dp"
+        android:textColor="@color/cosmo_white"
+        android:textSize="10sp"
+        tools:text="1 / 24" />
+
+</FrameLayout>

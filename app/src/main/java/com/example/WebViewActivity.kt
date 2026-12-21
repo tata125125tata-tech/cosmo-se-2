@@ -22,7 +22,7 @@ import com.example.ad.AdvertisementManager
 import com.example.databinding.ActivityWebviewBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
-import com.example.ui.VideosActivity
+import com.example.ui.ImagesActivity
 import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -251,7 +251,9 @@ class WebViewActivity : AppCompatActivity() {
                 mimeType = payload.mimeType,
                 cookies = payload.cookies,
                 gameName = payload.gameName,
-                gameIconUrl = payload.gameIconUrl
+                gameIconUrl = payload.gameIconUrl,
+                referer = payload.referer,
+                fromDownloadListener = payload.fromDownloadListener
             )
             when (result) {
                 is DownloadManagerHelper.EnqueueResult.Started -> {
@@ -300,8 +302,8 @@ class WebViewActivity : AppCompatActivity() {
                     openDownloadsActivity()
                     false
                 }
-                R.id.nav_videos -> {
-                    startActivity(Intent(this, VideosActivity::class.java).apply {
+                R.id.nav_images -> {
+                    startActivity(Intent(this, ImagesActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     })
                     false

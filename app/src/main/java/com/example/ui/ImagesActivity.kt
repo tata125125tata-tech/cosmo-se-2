@@ -17,16 +17,16 @@ import com.example.DownloadStatus
 import com.example.MainActivity
 import com.example.R
 import com.example.SettingsActivity
-import com.example.databinding.ActivityVideosBinding
+import com.example.databinding.ActivityImagesBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
 import com.example.version.VersionGateBinder
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class VideosActivity : AppCompatActivity() {
+class ImagesActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityVideosBinding
+    private lateinit var binding: ActivityImagesBinding
     private lateinit var downloadHelper: DownloadManagerHelper
     private lateinit var videoDownloadManager: VideoDownloadManager
 
@@ -34,7 +34,7 @@ class VideosActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        binding = ActivityVideosBinding.inflate(layoutInflater)
+        binding = ActivityImagesBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         downloadHelper = DownloadManagerHelper.getInstance(this)
@@ -43,7 +43,7 @@ class VideosActivity : AppCompatActivity() {
         applyWindowInsets()
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
-                .replace(R.id.videosFragmentContainer, VideosFragment())
+                .replace(R.id.imagesFragmentContainer, ImagesFragment())
                 .commit()
         }
         setupBottomNavigation()
@@ -54,26 +54,26 @@ class VideosActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (binding.videosBottomNavigation.selectedItemId != R.id.nav_videos) {
-            binding.videosBottomNavigation.selectedItemId = R.id.nav_videos
+        if (binding.imagesBottomNavigation.selectedItemId != R.id.nav_images) {
+            binding.imagesBottomNavigation.selectedItemId = R.id.nav_images
         }
     }
 
     private fun applyWindowInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.videosActivityRoot) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.imagesActivityRoot) { _, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val params = binding.videosTopInsetSpacer.layoutParams
+            val params = binding.imagesTopInsetSpacer.layoutParams
             params.height = systemBars.top
-            binding.videosTopInsetSpacer.layoutParams = params
+            binding.imagesTopInsetSpacer.layoutParams = params
 
-            binding.videosBottomNavigation.updatePadding(bottom = systemBars.bottom)
+            binding.imagesBottomNavigation.updatePadding(bottom = systemBars.bottom)
             insets
         }
     }
 
     private fun setupBottomNavigation() {
-        binding.videosBottomNavigation.selectedItemId = R.id.nav_videos
-        binding.videosBottomNavigation.setOnItemSelectedListener { item ->
+        binding.imagesBottomNavigation.selectedItemId = R.id.nav_images
+        binding.imagesBottomNavigation.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.nav_store -> {
                     navigateToStore()
@@ -85,7 +85,7 @@ class VideosActivity : AppCompatActivity() {
                     })
                     false
                 }
-                R.id.nav_videos -> true
+                R.id.nav_images -> true
                 R.id.nav_settings -> {
                     startActivity(Intent(this, SettingsActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -133,7 +133,7 @@ class VideosActivity : AppCompatActivity() {
                     }
                     activeApps + activeVideos
                 }.collect { activeCount ->
-                    val badge = binding.videosBottomNavigation.getOrCreateBadge(R.id.nav_downloads)
+                    val badge = binding.imagesBottomNavigation.getOrCreateBadge(R.id.nav_downloads)
                     if (activeCount > 0) {
                         badge.isVisible = true
                         badge.number = activeCount

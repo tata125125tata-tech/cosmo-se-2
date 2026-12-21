@@ -17,6 +17,78 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <LinearLayout
+        android:id="@+id/storeTopBar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="@color/cosmo_surface"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="4dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topInsetSpacer">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/storeTitleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/store_name_itch"
+                android:textColor="@color/cosmo_text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/storeSubtitleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/cosmo_text_secondary"
+                android:textSize="11sp"
+                tools:text="itch.io/games/platform-android/tag-adult" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnStoreRefresh"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_reload_page"
+            android:src="@drawable/ic_refresh"
+            app:tint="@color/cosmo_text_primary" />
+
+        <ImageButton
+            android:id="@+id/btnStoreMenu"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_store_menu"
+            android:src="@drawable/ic_more_vert"
+            app:tint="@color/cosmo_text_primary" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/storeTopDivider"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:background="@color/cosmo_outline"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/storeTopBar" />
+
     <FrameLayout
         android:id="@+id/storeContainer"
         android:layout_width="0dp"
@@ -24,7 +96,7 @@
         app:layout_constraintBottom_toTopOf="@id/bottomNavigation"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/topInsetSpacer">
+        app:layout_constraintTop_toBottomOf="@id/storeTopDivider">
 
         <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
             android:id="@+id/storeSwipeRefresh"

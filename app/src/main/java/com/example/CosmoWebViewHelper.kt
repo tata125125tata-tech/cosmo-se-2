@@ -32,6 +32,8 @@ import java.util.concurrent.Executors
 
 object CosmoWebViewHelper {
 
+    const val ITCH_STORE_URL = UrlClassifier.ITCH_STORE_URL
+    const val COSMO_STORE_URL = UrlClassifier.COSMO_STORE_URL
     const val STORE_URL = UrlClassifier.STORE_URL
     const val TRUSTED_STORE_HOST = UrlClassifier.TRUSTED_STORE_HOST
 
@@ -45,7 +47,9 @@ object CosmoWebViewHelper {
         val mimeType: String?,
         val cookies: String?,
         val gameName: String? = null,
-        val gameIconUrl: String? = null
+        val gameIconUrl: String? = null,
+        val referer: String? = null,
+        val fromDownloadListener: Boolean = false
     )
 
     enum class RouteAction {
@@ -593,18 +597,13 @@ object CosmoWebViewHelper {
         webView.setDownloadListener(
             DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 if (url.isNullOrBlank()) return@DownloadListener
-                val classification = UrlClassifier.classify(
-                    url = url,
-                    mimeType = mimeType,
-                    contentDisposition = contentDisposition
-                )
-                if (classification.category == UrlClassifier.Category.BLOCKED_INSECURE) {
+                if (!UrlClassifier.isSafeHttpsUrl(url)) {
                     callbacks.onBlockedInsecureUrl(url)
                     return@DownloadListener
                 }
-                if (classification.category == UrlClassifier.Category.DOWNLOAD_HOSTING_PAGE &&
-                    !classification.shouldProbeHeaders
-                ) {
+                val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+                val isAttachment = contentDisposition?.lowercase(Locale.US)?.contains("attachment") == true
+                if (!isAttachment && UrlClassifier.isHtmlMime(normalizedMime)) {
                     callbacks.onDownloadHostingPageRequested(url)
                     return@DownloadListener
                 }
@@ -617,7 +616,9 @@ object CosmoWebViewHelper {
                     contentDisposition = contentDisposition,
                     mimeType = mimeType,
                     cookies = cookies,
-                    callbacks = callbacks
+                    callbacks = callbacks,
+                    referer = webView.url,
+                    fromDownloadListener = true
                 )
             }
         )
@@ -930,11 +931,21 @@ object CosmoWebViewHelper {
         contentDisposition: String?,
         mimeType: String?,
         cookies: String?,
-        callbacks: Callbacks
+        callbacks: Callbacks,
+        referer: String? = webView?.url,
+        fromDownloadListener: Boolean = false
     ) {
         if (webView == null) {
             callbacks.onDownloadRequested(
-                DownloadRequestPayload(url, userAgent, contentDisposition, mimeType, cookies)
+                DownloadRequestPayload(
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    cookies = cookies,
+                    referer = referer,
+                    fromDownloadListener = fromDownloadListener
+                )
             )
             return
         }
@@ -1009,7 +1020,9 @@ object CosmoWebViewHelper {
                     mimeType = mimeType,
                     cookies = cookies,
                     gameName = parsedName,
-                    gameIconUrl = parsedIcon
+                    gameIconUrl = parsedIcon,
+                    referer = referer,
+                    fromDownloadListener = fromDownloadListener
                 )
             )
         }

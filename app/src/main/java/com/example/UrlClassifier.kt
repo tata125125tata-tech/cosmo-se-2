@@ -6,8 +6,12 @@ import java.util.Locale
 
 object UrlClassifier {
 
-    const val STORE_URL = "https://cosmo-game-store-adult.pages.dev/"
-    const val TRUSTED_STORE_HOST = "cosmo-game-store-adult.pages.dev"
+    const val ITCH_STORE_URL = "https://itch.io/games/platform-android/tag-adult"
+    const val ITCH_STORE_HOST = "itch.io"
+    const val COSMO_STORE_URL = "https://cosmo-game-store-adult.pages.dev/"
+    const val COSMO_STORE_HOST = "cosmo-game-store-adult.pages.dev"
+    const val STORE_URL = ITCH_STORE_URL
+    const val TRUSTED_STORE_HOST = COSMO_STORE_HOST
 
     /**
      * Strict link classification priority:
@@ -143,7 +147,10 @@ object UrlClassifier {
         "dl.dropboxusercontent.com",
         "drive.usercontent.google.com",
         "cdn.discordapp.com",
-        "archive.org"
+        "archive.org",
+        "itch.zone",
+        "hwcdn.net",
+        "ssl.hwcdn.net"
     )
 
     private val SIGNED_QUERY_KEYS = listOf(
@@ -297,14 +304,24 @@ object UrlClassifier {
             )
         }
 
-        if (isBinaryDownloadMime(normalizedMime)) {
+        if (isBinaryDownloadMime(normalizedMime) || isAnyDownloadMime(normalizedMime)) {
             val resolvedName = dispositionFileName ?: queryFileName ?: pathFileName
             return ClassificationResult(
                 category = Category.DIRECT_DOWNLOAD,
                 packageFormat = detectFormat(resolvedName, normalizedMime),
                 suggestedFileName = resolvedName,
                 shouldProbeHeaders = false,
-                reason = "Binary MIME type ($normalizedMime)"
+                reason = "Downloadable MIME type ($normalizedMime)"
+            )
+        }
+
+        if (!isKnownHostingLandingPage && pathFileName != null && isDownloadableFileExtension(pathFileName)) {
+            return ClassificationResult(
+                category = Category.DIRECT_DOWNLOAD,
+                packageFormat = DownloadFormat.detect(pathFileName, normalizedMime),
+                suggestedFileName = pathFileName,
+                shouldProbeHeaders = false,
+                reason = "Downloadable file extension in URL path"
             )
         }
 
@@ -315,7 +332,8 @@ object UrlClassifier {
             !isExplicitAdHost(host) &&
             (isKnownHosting || hasDownloadContext || isDownloadRoute || isCdnHost || hasSignedParam)
 
-        val isStoreDownloadRedirect = isTrustedStore && isDownloadRoute
+        val isItchFileRoute = isItchHost(host) && (path.contains("/file/") || path.endsWith("/download_url"))
+        val isStoreDownloadRedirect = (isTrustedStore && isDownloadRoute) || isItchFileRoute
 
         if (isExternalDownloadFlow || isStoreDownloadRedirect) {
             val endsWithPackageExt = (pathFileName != null && hasPackageExtension(pathFileName)) ||
@@ -359,7 +377,15 @@ object UrlClassifier {
     fun isTrustedStoreHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
         val lower = host.lowercase(Locale.US)
-        return lower == TRUSTED_STORE_HOST || lower.endsWith(".$TRUSTED_STORE_HOST")
+        return lower == COSMO_STORE_HOST ||
+            lower.endsWith(".$COSMO_STORE_HOST") ||
+            isItchHost(lower)
+    }
+
+    fun isItchHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val lower = host.lowercase(Locale.US)
+        return lower == ITCH_STORE_HOST || lower.endsWith(".$ITCH_STORE_HOST")
     }
 
     fun isDesignatedAdUrl(url: String?, anchorHint: AnchorDownloadHint? = null): Boolean {
@@ -389,6 +415,51 @@ object UrlClassifier {
             mime == "application/zip" ||
             mime == "application/x-zip-compressed" ||
             mime == "application/java-archive"
+    }
+
+    fun isAnyDownloadMime(mime: String?): Boolean {
+        if (mime.isNullOrBlank()) return false
+        val lower = mime.substringBefore(';').trim().lowercase(Locale.US)
+        if (isHtmlMime(lower)) return false
+        if (lower == "text/css" ||
+            lower == "text/javascript" ||
+            lower == "application/javascript" ||
+            lower == "application/json" ||
+            lower == "application/xml" ||
+            lower == "text/xml"
+        ) {
+            return false
+        }
+        return isPackageMime(lower) ||
+            isBinaryDownloadMime(lower) ||
+            lower.startsWith("application/") ||
+            lower.startsWith("audio/") ||
+            lower.startsWith("video/")
+    }
+
+    fun isDownloadableFileExtension(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.US)
+        if (isWebPageExtension(lower)) return false
+        return hasPackageExtension(lower) ||
+            lower.endsWith(".apks") ||
+            lower.endsWith(".zip") ||
+            lower.endsWith(".rar") ||
+            lower.endsWith(".7z") ||
+            lower.endsWith(".tar") ||
+            lower.endsWith(".gz") ||
+            lower.endsWith(".tgz") ||
+            lower.endsWith(".bz2") ||
+            lower.endsWith(".xz") ||
+            lower.endsWith(".pdf") ||
+            lower.endsWith(".cbz") ||
+            lower.endsWith(".cbr") ||
+            lower.endsWith(".mp4") ||
+            lower.endsWith(".mkv") ||
+            lower.endsWith(".webm") ||
+            lower.endsWith(".mp3") ||
+            lower.endsWith(".exe") ||
+            lower.endsWith(".dmg") ||
+            lower.endsWith(".iso")
     }
 
     fun isHtmlMime(mime: String?): Boolean {

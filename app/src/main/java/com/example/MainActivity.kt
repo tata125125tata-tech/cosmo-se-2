@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.widget.PopupMenu
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +24,7 @@ import com.example.ad.AdvertisementManager
 import com.example.databinding.ActivityMainBinding
 import com.example.download.VideoDownloadManager
 import com.example.download.VideoDownloadStatus
-import com.example.ui.VideosActivity
+import com.example.ui.ImagesActivity
 import com.example.version.VersionControlManager
 import com.example.version.VersionGateBinder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -34,6 +36,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var downloadHelper: DownloadManagerHelper
+    private var activeStoreUrl: String = CosmoWebViewHelper.ITCH_STORE_URL
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -55,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         DownloadNotificationHelper.ensureChannels(this)
 
         applyWindowInsets()
+        setupStoreTopBar()
         setupStoreWebView()
         setupBottomNavigation()
         setupBackNavigation()
@@ -62,11 +66,19 @@ class MainActivity : AppCompatActivity() {
 
         val initialDeepLinkUrl = resolveDeepLinkUrl(intent, showFeedbackOnInvalid = true)
         if (initialDeepLinkUrl != null) {
+            activeStoreUrl = resolveStoreRootForUrl(initialDeepLinkUrl)
+            updateStoreHeader()
             binding.storeWebView.loadUrl(initialDeepLinkUrl)
         } else if (savedInstanceState != null) {
+            activeStoreUrl = savedInstanceState.getString(KEY_ACTIVE_STORE_URL)
+                ?.takeIf { UrlClassifier.isSafeHttpsUrl(it) }
+                ?: CosmoWebViewHelper.ITCH_STORE_URL
+            updateStoreHeader()
             binding.storeWebView.restoreState(savedInstanceState)
         } else {
-            binding.storeWebView.loadUrl(CosmoWebViewHelper.STORE_URL)
+            activeStoreUrl = CosmoWebViewHelper.ITCH_STORE_URL
+            updateStoreHeader()
+            binding.storeWebView.loadUrl(activeStoreUrl)
         }
 
         if (ThemeManager.isNewGameNotificationsEnabled(this) &&
@@ -94,6 +106,8 @@ class MainActivity : AppCompatActivity() {
             (supportFragmentManager.findFragmentByTag(AdBrowserDialog.TAG) as? AdBrowserDialog)
                 ?.dismissAllowingStateLoss()
             binding.storeErrorLayout.visibility = View.GONE
+            activeStoreUrl = resolveStoreRootForUrl(targetUrl)
+            updateStoreHeader()
             if (targetUrl != binding.storeWebView.url) {
                 binding.storeWebView.loadUrl(targetUrl)
             }
@@ -148,6 +162,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(KEY_ACTIVE_STORE_URL, activeStoreUrl)
         binding.storeWebView.saveState(outState)
     }
 
@@ -181,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         binding.storeRetryButton.setOnClickListener {
             binding.storeErrorLayout.visibility = View.GONE
             if (binding.storeWebView.url.isNullOrBlank()) {
-                binding.storeWebView.loadUrl(CosmoWebViewHelper.STORE_URL)
+                binding.storeWebView.loadUrl(activeStoreUrl)
             } else {
                 binding.storeWebView.reload()
             }
@@ -201,7 +216,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                override fun onPageTitleOrUrlChanged(title: String?, url: String?) = Unit
+                override fun onPageTitleOrUrlChanged(title: String?, url: String?) {
+                    if (!url.isNullOrBlank() && UrlClassifier.isSafeHttpsUrl(url)) {
+                        activeStoreUrl = resolveStoreRootForUrl(url)
+                        updateStoreHeader(url)
+                    }
+                }
 
                 override fun onPageLoadStarted(url: String?) {
                     binding.storeErrorLayout.visibility = View.GONE
@@ -210,15 +230,20 @@ class MainActivity : AppCompatActivity() {
                 override fun onPageLoadFinished(url: String?) {
                     binding.storeSwipeRefresh.isRefreshing = false
                     binding.storeProgressBar.visibility = View.GONE
+                    if (!url.isNullOrBlank() && UrlClassifier.isSafeHttpsUrl(url)) {
+                        activeStoreUrl = resolveStoreRootForUrl(url)
+                        updateStoreHeader(url)
+                    }
                 }
 
                 override fun onNetworkError(errorMessage: String?) {
                     binding.storeSwipeRefresh.isRefreshing = false
                     binding.storeProgressBar.visibility = View.GONE
+                    val baseMessage = getString(R.string.error_network_message_format, activeStoreUrl)
                     binding.storeErrorMessage.text = if (!errorMessage.isNullOrBlank()) {
-                        "${getString(R.string.error_network_message)}\n($errorMessage)"
+                        "$baseMessage\n($errorMessage)"
                     } else {
-                        getString(R.string.error_network_message)
+                        baseMessage
                     }
                     binding.storeErrorLayout.visibility = View.VISIBLE
                 }
@@ -277,7 +302,9 @@ class MainActivity : AppCompatActivity() {
                 mimeType = payload.mimeType,
                 cookies = payload.cookies,
                 gameName = payload.gameName,
-                gameIconUrl = payload.gameIconUrl
+                gameIconUrl = payload.gameIconUrl,
+                referer = payload.referer,
+                fromDownloadListener = payload.fromDownloadListener
             )
             when (result) {
                 is DownloadManagerHelper.EnqueueResult.Started -> {
@@ -313,8 +340,8 @@ class MainActivity : AppCompatActivity() {
                     openDownloadsActivity()
                     false
                 }
-                R.id.nav_videos -> {
-                    openVideosActivity()
+                R.id.nav_images -> {
+                    openImagesActivity()
                     false
                 }
                 R.id.nav_settings -> {
@@ -344,8 +371,8 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
-    private fun openVideosActivity() {
-        val intent = Intent(this, VideosActivity::class.java).apply {
+    private fun openImagesActivity() {
+        val intent = Intent(this, ImagesActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         startActivity(intent)
@@ -415,8 +442,91 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupStoreTopBar() {
+        updateStoreHeader()
+        binding.btnStoreRefresh.setOnClickListener {
+            binding.storeErrorLayout.visibility = View.GONE
+            if (binding.storeWebView.url.isNullOrBlank()) {
+                binding.storeWebView.loadUrl(activeStoreUrl)
+            } else {
+                binding.storeWebView.reload()
+            }
+        }
+        binding.btnStoreMenu.setOnClickListener { anchor ->
+            showStoreSwitcherMenu(anchor)
+        }
+    }
+
+    internal fun showStoreSwitcherMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menuInflater.inflate(R.menu.store_switcher_menu, popup.menu)
+        val isCosmoActive = activeStoreUrl == CosmoWebViewHelper.COSMO_STORE_URL
+        popup.menu.findItem(R.id.store_menu_itch)?.isChecked = !isCosmoActive
+        popup.menu.findItem(R.id.store_menu_cosmo)?.isChecked = isCosmoActive
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.store_menu_itch -> {
+                    switchStore(CosmoWebViewHelper.ITCH_STORE_URL)
+                    true
+                }
+                R.id.store_menu_cosmo -> {
+                    switchStore(CosmoWebViewHelper.COSMO_STORE_URL)
+                    true
+                }
+                R.id.store_menu_reload -> {
+                    binding.storeErrorLayout.visibility = View.GONE
+                    binding.storeWebView.reload()
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    internal fun switchStore(storeUrl: String) {
+        activeStoreUrl = storeUrl
+        binding.storeErrorLayout.visibility = View.GONE
+        updateStoreHeader(storeUrl)
+        binding.storeWebView.loadUrl(storeUrl)
+        val storeLabel = if (storeUrl == CosmoWebViewHelper.COSMO_STORE_URL) {
+            getString(R.string.store_name_cosmo)
+        } else {
+            getString(R.string.store_name_itch)
+        }
+        Toast.makeText(this, getString(R.string.store_switched_toast, storeLabel), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resolveStoreRootForUrl(url: String?): String {
+        val host = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
+        return if (host.equals(UrlClassifier.COSMO_STORE_HOST, ignoreCase = true) ||
+            host.endsWith(".${UrlClassifier.COSMO_STORE_HOST}", ignoreCase = true)
+        ) {
+            CosmoWebViewHelper.COSMO_STORE_URL
+        } else {
+            CosmoWebViewHelper.ITCH_STORE_URL
+        }
+    }
+
+    private fun updateStoreHeader(currentUrl: String? = null) {
+        val isCosmo = activeStoreUrl == CosmoWebViewHelper.COSMO_STORE_URL
+        binding.storeTitleText.text = if (isCosmo) {
+            getString(R.string.store_name_cosmo)
+        } else {
+            getString(R.string.store_name_itch)
+        }
+        val subtitleUrl = (currentUrl ?: activeStoreUrl)
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .trimEnd('/')
+        binding.storeSubtitleText.text = subtitleUrl
+    }
+
+    internal fun getActiveStoreUrl(): String = activeStoreUrl
+
     companion object {
         const val PREFS_CACHE_SYNC = "cosmo_webview_sync"
         const val KEY_CLEAR_WEBVIEW_CACHE = "clear_webview_cache"
+        private const val KEY_ACTIVE_STORE_URL = "active_store_url"
     }
 }

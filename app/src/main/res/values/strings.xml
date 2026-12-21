@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">COSMO GAME STORE</string>
-    <string name="store_url">https://cosmo-game-store-adult.pages.dev/</string>
+    <string name="store_url">https://itch.io/games/platform-android/tag-adult</string>
+    <string name="cosmo_store_url">https://cosmo-game-store-adult.pages.dev/</string>
+    <string name="store_name_itch">Itch.io Store</string>
+    <string name="store_name_cosmo">COSMO GAME STORE</string>
+    <string name="store_menu_itch">Itch.io Store (Main)</string>
+    <string name="store_menu_cosmo">Cosmo Game Store</string>
+    <string name="store_menu_reload">Reload Page</string>
+    <string name="cd_store_menu">Switch store menu</string>
+    <string name="store_switched_toast">Switched to %1$s</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_store">Store</string>
     <string name="nav_downloads">Downloads</string>
-    <string name="nav_videos">Videos</string>
+    <string name="nav_images">Image</string>
     <string name="nav_browser">Browser</string>
     <string name="nav_settings">Settings</string>
 
@@ -24,7 +32,8 @@
     <!-- WebView & Browser -->
     <string name="browser_title">Browser</string>
     <string name="error_network_title">Unable to load page</string>
-    <string name="error_network_message">Check your internet connection and verify that https://cosmo-game-store-adult.pages.dev/ is reachable.</string>
+    <string name="error_network_message">Check your internet connection and verify that the site is reachable.</string>
+    <string name="error_network_message_format">Check your internet connection and verify that %1$s is reachable.</string>
     <string name="action_retry">Retry</string>
     <string name="external_link_title">External Link</string>
     <string name="external_link_message">Open external site:\n\n%1$s</string>
@@ -241,4 +250,36 @@
     <string name="version_closed_download_button">Last Version Download</string>
     <string name="version_closed_download_unavailable">Download link is not configured yet. Please check back soon.</string>
     <string name="version_closed_download_open_error">Unable to open the download link on this device.</string>
+
+    <!-- Image Tab / Xvcomic Comic Catalog & Reader -->
+    <string name="images_title">Image</string>
+    <string name="images_subtitle_count">%1$d comics</string>
+    <string name="comics_search_hint">Search title or tag…</string>
+    <string name="comics_cd_refresh">Refresh comics</string>
+    <string name="comics_cd_clear_search">Clear search</string>
+    <string name="comics_cd_cover">Comic cover</string>
+    <string name="comics_cd_page">Comic page %1$d</string>
+    <string name="comics_cd_chapters">Choose chapter</string>
+    <string name="comics_empty_title">No comics found</string>
+    <string name="comics_empty_subtitle">Try another title or tag, or refresh to reload the catalog.</string>
+    <string name="comics_error_title">Unable to load comics</string>
+    <string name="comics_error_message">Check your internet connection and tap Retry to reload the catalog.</string>
+    <string name="comics_chapters_badge_singular">%1$d Ch</string>
+    <string name="comics_chapters_badge_plural">%1$d Ch</string>
+    <string name="comics_chapters_count_format">%1$d chapters • %2$d pages</string>
+    <string name="comics_no_tags">No tags</string>
+    <string name="comics_no_chapters_title">No chapters available</string>
+    <string name="comics_no_chapters_message">This comic does not contain any readable pages yet.</string>
+    <string name="comics_reader_chapter_indicator">Ch %1$d / %2$d</string>
+    <string name="comics_reader_chapter_pages">%1$s • %2$d pages</string>
+    <string name="comics_reader_prev">Previous</string>
+    <string name="comics_reader_next">Next</string>
+    <string name="comics_reader_pick_chapter">Select Chapter</string>
+    <string name="comics_reader_zoom_hint">Pinch or double-tap to zoom</string>
+    <string name="comics_reader_page_error">Page %1$d failed to load</string>
+    <string name="comics_reader_tap_retry">Tap to retry</string>
+    <string name="comics_reader_end_of_chapter">End of %1$s</string>
+    <string name="comics_reader_loading_more">Loading more comics…</string>
+    <string name="comics_reader_chapter_item">%1$s (%2$d pages)</string>
+    <string name="comics_reader_no_comic">Unable to open this comic.</string>
 </resources>

@@ -10,8 +10,8 @@ import java.util.Locale
 
 object DeepLinkHandler {
 
-    const val STORE_URL = UrlClassifier.STORE_URL
-    const val TRUSTED_STORE_HOST = UrlClassifier.TRUSTED_STORE_HOST
+    const val STORE_URL = UrlClassifier.COSMO_STORE_URL
+    const val TRUSTED_STORE_HOST = UrlClassifier.COSMO_STORE_HOST
 
     const val EXTRA_GAME_ID = "game_id"
     const val EXTRA_GAME_NAME = "game_name"

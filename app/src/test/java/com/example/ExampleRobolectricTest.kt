@@ -17,14 +17,22 @@ import com.example.download.VideoDownloadRecord
 import com.example.download.VideoDownloadStatus
 import com.example.download.VideoMediaStoreSaver
 import com.example.model.Video
-import com.example.repository.AgeVerifyPreferences
-import com.example.ui.VideoWatchActivity
+import com.example.model.Comic
+import com.example.model.ComicChapter
+import com.example.repository.ComicRepository
+import com.example.ui.ComicReaderActivity
+import com.example.ui.ImagesActivity
+import com.example.ui.ImagesFragment
 import com.example.version.VersionBlockedDialogFragment
 import com.example.version.VersionControlManager
 import com.example.version.VersionDisplayMode
 import com.example.version.VersionGateState
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.example.adapter.ComicReaderAdapter
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import android.app.Activity
 import android.webkit.CookieManager
@@ -56,17 +64,17 @@ class ExampleRobolectricTest {
         if (!WorkManager.isInitialized()) {
             WorkManager.initialize(context, Configuration.Builder().build())
         }
-        AgeVerifyPreferences.clearForTesting(context)
         AdvertisementManager.getInstance(context).resetForTesting()
         VersionControlManager.getInstance(context).resetForTesting()
+        ImagesFragment.repositoryProvider = { ComicRepository.getInstance() }
         VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
     }
 
     @After
     fun tearDown() {
-        AgeVerifyPreferences.clearForTesting(context)
         AdvertisementManager.getInstance(context).resetForTesting()
         VersionControlManager.getInstance(context).resetForTesting()
+        ImagesFragment.repositoryProvider = { ComicRepository.getInstance() }
         VideoDownloadManager.gallerySaver = VideoMediaStoreSaver::saveCompletedVideoToGallery
     }
 
@@ -76,121 +84,117 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `age 18plus confirmation persists across simulated restart while under-18 remains blocked`(): Unit = runBlocking {
-        val restrictedVideo = sampleVideo(
-            id = 42L,
-            title = "Restricted Clip",
-            isAdult = true,
-            requiresAgeVerification = true
-        )
-
-        // Initially unconfirmed -> unverified launch into VideoWatchActivity must finish() and downloads must be blocked
-        assertFalse(AgeVerifyPreferences.isAdultConfirmed(context))
-        val unverifiedController = Robolectric.buildActivity(
-            VideoWatchActivity::class.java,
-            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
-        ).create()
-        assertTrue(unverifiedController.get().isFinishing)
-
-        val manager = VideoDownloadManager.getInstance(context)
-        val blockedDl = manager.inspectAndEnqueueVideoDownload(restrictedVideo)
-        assertTrue(blockedDl is VideoDownloadManager.EnqueueResult.Unavailable)
-
-        // Declining as Under 18 also keeps restricted content locked
-        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = false, videoId = 42L)
-        assertFalse(AgeVerifyPreferences.isAdultConfirmed(context))
-        val underageController = Robolectric.buildActivity(
-            VideoWatchActivity::class.java,
-            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
-        ).create()
-        assertTrue(underageController.get().isFinishing)
-
-        // Confirming 18+ once persists across restarts and unlocks subsequent watches without re-prompting
-        AgeVerifyPreferences.markNoticeDisplayed(context, 42L)
-        AgeVerifyPreferences.recordAcknowledgementChoice(context, confirmed18Plus = true, videoId = 42L)
-
-        val restored = AgeVerifyPreferences.getSnapshot(context)
-        assertTrue(restored.noticeDisplayed)
-        assertTrue(restored.noticeAcknowledged)
-        assertEquals(AgeVerifyPreferences.NoticeUiState.ADULT_NOTICE_ACKNOWLEDGED, restored.lastUiState)
-        assertEquals(42L, restored.lastVideoId)
-        assertTrue(restored.canUnlockRestrictedPlayback)
-        assertTrue(AgeVerifyPreferences.isAdultConfirmed(context))
-
-        val confirmedController = Robolectric.buildActivity(
-            VideoWatchActivity::class.java,
-            VideoWatchActivity.createIntent(context, restrictedVideo, ageVerified = false)
-        ).create()
-        assertFalse(confirmedController.get().isFinishing)
-        confirmedController.destroy()
-    }
-
-    @Test
-    fun `watch page toggles landscape fullscreen, restores portrait, hides empty fields, and gates small download button`() {
-        val embedOnlyVideo = sampleVideo(
-            id = 501L,
-            title = "",
-            description = "",
-            videoUrl = null,
-            embedUrl = "https://player.example.com/embed/501"
-        )
-        val controller = Robolectric.buildActivity(
-            VideoWatchActivity::class.java,
-            VideoWatchActivity.createIntent(context, embedOnlyVideo)
-        ).create().start().resume()
+    fun `bottom navigation replaces video tab with image tab in exact third position`() {
+        val controller = Robolectric.buildActivity(ImagesActivity::class.java)
+            .create()
+            .start()
+            .resume()
         val activity = controller.get()
+        val bottomNav = activity.findViewById<BottomNavigationView>(R.id.imagesBottomNavigation)
+        val menu = bottomNav.menu
 
-        val titleView = activity.findViewById<TextView>(R.id.watchTitleText)
-        val descView = activity.findViewById<TextView>(R.id.watchDescriptionText)
-        val downloadBtn = activity.findViewById<MaterialButton>(R.id.watchDownloadButton)
-        val fullscreenBtn = activity.findViewById<ImageButton>(R.id.watchFullscreenButton)
-        val detailsScroll = activity.findViewById<NestedScrollView>(R.id.watchDetailsScroll)
-
-        // Title and description are hidden when blank; small download button is disabled for embed-only videos
-        assertEquals(View.GONE, titleView.visibility)
-        assertEquals(View.GONE, descView.visibility)
-        assertFalse(downloadBtn.isEnabled)
-        assertTrue(downloadBtn.alpha < 0.5f)
-        assertEquals(View.VISIBLE, detailsScroll.visibility)
-
-        // Enter fullscreen -> landscape orientation and details hidden
-        fullscreenBtn.performClick()
-        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
-        assertEquals(View.GONE, detailsScroll.visibility)
-
-        // Exit fullscreen -> portrait orientation restored and details visible again
-        fullscreenBtn.performClick()
-        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
-        assertEquals(View.VISIBLE, detailsScroll.visibility)
+        assertEquals(4, menu.size())
+        assertEquals(R.id.nav_store, menu.getItem(0).itemId)
+        assertEquals(R.id.nav_downloads, menu.getItem(1).itemId)
+        assertEquals(R.id.nav_images, menu.getItem(2).itemId)
+        assertEquals("Image", menu.getItem(2).title.toString())
+        assertEquals(R.id.nav_settings, menu.getItem(3).itemId)
+        assertEquals(R.id.nav_images, bottomNav.selectedItemId)
 
         controller.pause().stop().destroy()
     }
 
     @Test
-    fun `watch page enables small download button only for authorized direct media url`() {
-        val directVideo = sampleVideo(
-            id = 502L,
-            title = "Cosmo Gameplay HD",
-            description = "Official gameplay showcase.",
-            videoUrl = "https://cdn.example.com/media/cosmo_502.mp4",
-            embedUrl = null
+    fun `images activity displays two column comic grid, empty state, and error state`() {
+        val sampleComics = listOf(
+            Comic(1L, "Cosmic Runner", "https://cdn.example.com/c1.jpg", listOf("Action"), listOf(ComicChapter("Ch 1", listOf("https://cdn.example.com/1.jpg"))), 300L),
+            Comic(2L, "Nebula Garden", "https://cdn.example.com/c2.jpg", listOf("Drama"), listOf(ComicChapter("Ch 1", listOf("https://cdn.example.com/2.jpg"))), 200L)
+        )
+        ImagesFragment.repositoryProvider = { ComicRepository { sampleComics } }
+
+        val gridController = Robolectric.buildActivity(ImagesActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val gridActivity = gridController.get()
+        val recycler = gridActivity.findViewById<RecyclerView>(R.id.comicsRecyclerView)
+        val lm = recycler.layoutManager as GridLayoutManager
+        assertEquals(2, lm.spanCount)
+        assertEquals(2, recycler.adapter?.itemCount)
+        assertEquals(View.GONE, gridActivity.findViewById<View>(R.id.comicsEmptyLayout).visibility)
+        assertEquals(View.GONE, gridActivity.findViewById<View>(R.id.comicsErrorLayout).visibility)
+        gridController.pause().stop().destroy()
+
+        ImagesFragment.repositoryProvider = { ComicRepository { emptyList() } }
+        val emptyController = Robolectric.buildActivity(ImagesActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(View.VISIBLE, emptyController.get().findViewById<View>(R.id.comicsEmptyLayout).visibility)
+        emptyController.pause().stop().destroy()
+
+        ImagesFragment.repositoryProvider = { ComicRepository { throw IllegalStateException("Network offline") } }
+        val errorController = Robolectric.buildActivity(ImagesActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val errorActivity = errorController.get()
+        assertEquals(View.VISIBLE, errorActivity.findViewById<View>(R.id.comicsErrorLayout).visibility)
+        assertEquals("Network offline", errorActivity.findViewById<TextView>(R.id.comicsErrorMessage).text.toString())
+        errorController.pause().stop().destroy()
+    }
+
+    @Test
+    fun `comic reader preserves exact api image order and navigates previous and next chapters`() {
+        val ch1Images = listOf(
+            "https://cdn.example.com/z_first.jpg",
+            "https://cdn.example.com/a_second.jpg",
+            "https://cdn.example.com/m_third.jpg"
+        )
+        val ch2Images = listOf(
+            "https://cdn.example.com/ch2_last.jpg",
+            "https://cdn.example.com/ch2_first.jpg"
+        )
+        val comic = Comic(
+            id = 55L,
+            title = "Order Test Comic",
+            coverUrl = "https://cdn.example.com/cover.jpg",
+            tags = listOf("Sci-Fi", "Mystery"),
+            chapters = listOf(
+                ComicChapter("Opening", ch1Images),
+                ComicChapter("Finale", ch2Images)
+            ),
+            createdAt = 1000L
         )
         val controller = Robolectric.buildActivity(
-            VideoWatchActivity::class.java,
-            VideoWatchActivity.createIntent(context, directVideo)
+            ComicReaderActivity::class.java,
+            ComicReaderActivity.createIntent(context, comic)
         ).create().start().resume()
         val activity = controller.get()
 
-        val titleView = activity.findViewById<TextView>(R.id.watchTitleText)
-        val descView = activity.findViewById<TextView>(R.id.watchDescriptionText)
-        val downloadBtn = activity.findViewById<MaterialButton>(R.id.watchDownloadButton)
+        val recycler = activity.findViewById<RecyclerView>(R.id.readerRecyclerView)
+        val adapter = recycler.adapter as ComicReaderAdapter
+        val prevBtn = activity.findViewById<MaterialButton>(R.id.btnPrevChapter)
+        val nextBtn = activity.findViewById<MaterialButton>(R.id.btnNextChapter)
+        val pickerBtn = activity.findViewById<MaterialButton>(R.id.btnChapterPicker)
 
-        assertEquals(View.VISIBLE, titleView.visibility)
-        assertEquals("Cosmo Gameplay HD", titleView.text.toString())
-        assertEquals(View.VISIBLE, descView.visibility)
-        assertEquals("Official gameplay showcase.", descView.text.toString())
-        assertTrue(downloadBtn.isEnabled)
-        assertEquals(1.0f, downloadBtn.alpha, 0.01f)
+        assertEquals(ch1Images, adapter.getCurrentPages())
+        assertEquals("Ch 1 / 2", pickerBtn.text.toString())
+        assertFalse(prevBtn.isEnabled)
+        assertTrue(nextBtn.isEnabled)
+
+        nextBtn.performClick()
+        assertEquals(ch2Images, adapter.getCurrentPages())
+        assertEquals("Ch 2 / 2", pickerBtn.text.toString())
+        assertTrue(prevBtn.isEnabled)
+        assertFalse(nextBtn.isEnabled)
+
+        prevBtn.performClick()
+        assertEquals(ch1Images, adapter.getCurrentPages())
+        assertEquals("Ch 1 / 2", pickerBtn.text.toString())
 
         controller.pause().stop().destroy()
     }
@@ -614,5 +618,37 @@ class ExampleRobolectricTest {
         )
         assertNull(generalNotificationIntent.data)
         assertNull(DeepLinkHandler.resolveNotificationTargetUrl(generalNotificationIntent))
+    }
+
+    @Test
+    fun `main store defaults to itch io and switches to cosmo game store from menu`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        val activity = controller.get()
+
+        assertEquals(CosmoWebViewHelper.ITCH_STORE_URL, activity.getActiveStoreUrl())
+        assertEquals(
+            context.getString(R.string.store_name_itch),
+            activity.findViewById<TextView>(R.id.storeTitleText).text.toString()
+        )
+        assertNotNull(activity.findViewById<ImageButton>(R.id.btnStoreMenu))
+
+        activity.switchStore(CosmoWebViewHelper.COSMO_STORE_URL)
+        assertEquals(CosmoWebViewHelper.COSMO_STORE_URL, activity.getActiveStoreUrl())
+        assertEquals(
+            context.getString(R.string.store_name_cosmo),
+            activity.findViewById<TextView>(R.id.storeTitleText).text.toString()
+        )
+
+        activity.switchStore(CosmoWebViewHelper.ITCH_STORE_URL)
+        assertEquals(CosmoWebViewHelper.ITCH_STORE_URL, activity.getActiveStoreUrl())
+        assertEquals(
+            context.getString(R.string.store_name_itch),
+            activity.findViewById<TextView>(R.id.storeTitleText).text.toString()
+        )
+
+        controller.pause().stop().destroy()
     }
 }

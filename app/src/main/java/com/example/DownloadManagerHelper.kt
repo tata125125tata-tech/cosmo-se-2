@@ -76,7 +76,9 @@ class DownloadManagerHelper private constructor(context: Context) {
         mimeType: String?,
         cookies: String?,
         gameName: String? = null,
-        gameIconUrl: String? = null
+        gameIconUrl: String? = null,
+        referer: String? = null,
+        fromDownloadListener: Boolean = false
     ): EnqueueResult = withContext(Dispatchers.IO) {
         if (!isValidHttpsDownloadUrl(url)) {
             return@withContext EnqueueResult.Unsupported(
@@ -86,14 +88,24 @@ class DownloadManagerHelper private constructor(context: Context) {
         }
 
         val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+        val hasAttachmentDisposition = contentDisposition
+            ?.lowercase(Locale.US)
+            ?.contains("attachment") == true
         val initialGuess = resolveSafeFileName(url, contentDisposition, normalizedMime)
 
-        if (isHtmlMime(normalizedMime) || isWebPageExtension(initialGuess)) {
+        if (!hasAttachmentDisposition && (isHtmlMime(normalizedMime) || (!fromDownloadListener && isWebPageExtension(initialGuess)))) {
             return@withContext EnqueueResult.HostingPage(url)
         }
 
         val hasServerConfirmation = !normalizedMime.isNullOrBlank() || !contentDisposition.isNullOrBlank()
-        if (hasServerConfirmation && (isPackageMime(normalizedMime) || hasPackageExtension(initialGuess))) {
+        if (hasServerConfirmation && (
+                hasAttachmentDisposition ||
+                    isPackageMime(normalizedMime) ||
+                    UrlClassifier.isAnyDownloadMime(normalizedMime) ||
+                    hasPackageExtension(initialGuess) ||
+                    UrlClassifier.isDownloadableFileExtension(initialGuess)
+                )
+        ) {
             val resolvedName = ensurePackageExtensionIfNeeded(initialGuess, normalizedMime)
             return@withContext enqueueDownload(
                 url = url,
@@ -103,42 +115,51 @@ class DownloadManagerHelper private constructor(context: Context) {
                 mimeType = normalizedMime ?: guessMimeForFileName(resolvedName),
                 cookies = cookies,
                 gameName = cleanGameName(gameName, resolvedName),
-                gameIconUrl = gameIconUrl
+                gameIconUrl = gameIconUrl,
+                referer = referer
             )
         }
 
-        // Probe headers for pre-navigation clicks, redirects, and signed URLs so HTML pages are never saved as APKs
-        val probe = probeRemoteHeaders(url, userAgent, cookies)
-        if (probe.isHtmlPage) {
+        // Probe headers for pre-navigation clicks, redirects, and signed URLs so HTML pages are never saved as files
+        val probe = probeRemoteHeaders(url, userAgent, cookies, referer)
+        if (probe.isHtmlPage && !hasAttachmentDisposition) {
             return@withContext EnqueueResult.HostingPage(probe.finalUrl ?: url)
         }
 
         val effectiveMime = probe.contentType ?: normalizedMime
         val effectiveDisposition = probe.contentDisposition ?: contentDisposition
+        val effectiveAttachment = effectiveDisposition
+            ?.lowercase(Locale.US)
+            ?.contains("attachment") == true
         val effectiveName = resolveSafeFileName(
             url = probe.finalUrl ?: url,
             contentDisposition = effectiveDisposition,
             mimeType = effectiveMime
         )
 
-        if (isHtmlMime(effectiveMime) || isWebPageExtension(effectiveName)) {
+        if (!effectiveAttachment && (isHtmlMime(effectiveMime) || (!fromDownloadListener && isWebPageExtension(effectiveName)))) {
             return@withContext EnqueueResult.HostingPage(url)
         }
 
-        if (isPackageMime(effectiveMime) ||
+        if (effectiveAttachment ||
+            fromDownloadListener ||
+            isPackageMime(effectiveMime) ||
+            UrlClassifier.isAnyDownloadMime(effectiveMime) ||
             hasPackageExtension(effectiveName) ||
+            UrlClassifier.isDownloadableFileExtension(effectiveName) ||
             isBinaryDownloadMime(effectiveMime)
         ) {
             val resolvedName = ensurePackageExtensionIfNeeded(effectiveName, effectiveMime)
             return@withContext enqueueDownload(
-                url = url,
+                url = probe.finalUrl ?: url,
                 fileName = resolvedName,
                 userAgent = userAgent,
                 contentDisposition = effectiveDisposition,
                 mimeType = effectiveMime ?: guessMimeForFileName(resolvedName),
                 cookies = cookies,
                 gameName = cleanGameName(gameName, resolvedName),
-                gameIconUrl = gameIconUrl
+                gameIconUrl = gameIconUrl,
+                referer = referer
             )
         }
 
@@ -153,7 +174,8 @@ class DownloadManagerHelper private constructor(context: Context) {
         mimeType: String?,
         cookies: String?,
         gameName: String,
-        gameIconUrl: String?
+        gameIconUrl: String?,
+        referer: String? = null
     ): EnqueueResult {
         val cleanName = sanitizeFileName(fileName)
         val format = DownloadFormat.detect(cleanName, mimeType)
@@ -168,7 +190,8 @@ class DownloadManagerHelper private constructor(context: Context) {
                 mimeType = mimeType,
                 cookies = cookies,
                 gameName = gameName,
-                gameIconUrl = gameIconUrl
+                gameIconUrl = gameIconUrl,
+                referer = referer
             )
         } else {
             enqueueSystemDownloadManager(
@@ -180,7 +203,8 @@ class DownloadManagerHelper private constructor(context: Context) {
                 mimeType = mimeType,
                 cookies = cookies,
                 gameName = gameName,
-                gameIconUrl = gameIconUrl
+                gameIconUrl = gameIconUrl,
+                referer = referer
             )
         }
     }
@@ -194,7 +218,8 @@ class DownloadManagerHelper private constructor(context: Context) {
         mimeType: String?,
         cookies: String?,
         gameName: String,
-        gameIconUrl: String?
+        gameIconUrl: String?,
+        referer: String? = null
     ): EnqueueResult {
         return try {
             val item = DownloadItem(
@@ -218,7 +243,7 @@ class DownloadManagerHelper private constructor(context: Context) {
             )
             val newId = repository.insert(item)
             val saved = item.copy(id = newId)
-            scheduleWorker(newId)
+            scheduleWorker(newId, referer)
             EnqueueResult.Started(saved)
         } catch (e: Exception) {
             EnqueueResult.Unsupported(url, e.localizedMessage ?: "Failed to queue download.")
@@ -234,7 +259,8 @@ class DownloadManagerHelper private constructor(context: Context) {
         mimeType: String?,
         cookies: String?,
         gameName: String,
-        gameIconUrl: String?
+        gameIconUrl: String?,
+        referer: String? = null
     ): EnqueueResult {
         return try {
             val uri = Uri.parse(url)
@@ -250,6 +276,9 @@ class DownloadManagerHelper private constructor(context: Context) {
                 }
                 if (!userAgent.isNullOrBlank()) {
                     addRequestHeader("User-Agent", userAgent)
+                }
+                if (!referer.isNullOrBlank() && isValidHttpsDownloadUrl(referer)) {
+                    addRequestHeader("Referer", referer)
                 }
                 setAllowedOverMetered(!wifiOnly)
                 setAllowedOverRoaming(!wifiOnly)
@@ -295,16 +324,19 @@ class DownloadManagerHelper private constructor(context: Context) {
         }
     }
 
-    private fun scheduleWorker(downloadId: Long) {
+    private fun scheduleWorker(downloadId: Long, referer: String? = null) {
         val wifiOnly = ThemeManager.isWifiOnlyDownloads(appContext)
         val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(networkType)
             .build()
 
-        val inputData = Data.Builder()
+        val inputDataBuilder = Data.Builder()
             .putLong(DownloadWorker.KEY_DOWNLOAD_ID, downloadId)
-            .build()
+        if (!referer.isNullOrBlank() && isValidHttpsDownloadUrl(referer)) {
+            inputDataBuilder.putString(DownloadWorker.KEY_REFERER, referer)
+        }
+        val inputData = inputDataBuilder.build()
 
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(constraints)
@@ -616,7 +648,8 @@ class DownloadManagerHelper private constructor(context: Context) {
     private fun probeRemoteHeaders(
         urlString: String,
         userAgent: String?,
-        cookies: String?
+        cookies: String?,
+        referer: String? = null
     ): HeaderProbeResult {
         var currentUrl = urlString
         var redirects = 0
@@ -630,6 +663,9 @@ class DownloadManagerHelper private constructor(context: Context) {
                     readTimeout = 7000
                     if (!userAgent.isNullOrBlank()) setRequestProperty("User-Agent", userAgent)
                     if (!cookies.isNullOrBlank()) setRequestProperty("Cookie", cookies)
+                    if (!referer.isNullOrBlank() && isValidHttpsDownloadUrl(referer)) {
+                        setRequestProperty("Referer", referer)
+                    }
                 }
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -753,7 +789,12 @@ class DownloadManagerHelper private constructor(context: Context) {
             return when {
                 fileName.endsWith(".xapk", ignoreCase = true) -> "application/octet-stream"
                 fileName.endsWith(".obb", ignoreCase = true) -> "application/octet-stream"
-                else -> APK_MIME_TYPE
+                fileName.endsWith(".apk", ignoreCase = true) -> APK_MIME_TYPE
+                fileName.endsWith(".zip", ignoreCase = true) -> "application/zip"
+                fileName.endsWith(".rar", ignoreCase = true) -> "application/vnd.rar"
+                fileName.endsWith(".7z", ignoreCase = true) -> "application/x-7z-compressed"
+                fileName.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+                else -> "application/octet-stream"
             }
         }
 

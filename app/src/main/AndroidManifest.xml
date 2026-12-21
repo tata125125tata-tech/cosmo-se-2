@@ -68,13 +68,13 @@
             android:theme="@style/Theme.CosmoGameStore" />
 
         <activity
-            android:name=".ui.VideosActivity"
+            android:name=".ui.ImagesActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.CosmoGameStore" />
 
         <activity
-            android:name=".ui.VideoWatchActivity"
+            android:name=".ui.ComicReaderActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false"
             android:theme="@style/Theme.CosmoGameStore" />

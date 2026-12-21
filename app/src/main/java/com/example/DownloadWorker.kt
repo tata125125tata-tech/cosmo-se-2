@@ -72,6 +72,7 @@ class DownloadWorker(
         repository.update(currentItem)
         promoteForeground(currentItem)
 
+        val referer = inputData.getString(KEY_REFERER)
         var attempt = 0
         val maxAttempts = 3
         while (attempt < maxAttempts) {
@@ -89,6 +90,9 @@ class DownloadWorker(
                         readTimeout = 30000
                         if (!item.userAgent.isNullOrBlank()) setRequestProperty("User-Agent", item.userAgent)
                         if (!item.cookies.isNullOrBlank()) setRequestProperty("Cookie", item.cookies)
+                        if (!referer.isNullOrBlank() && UrlClassifier.isSafeHttpsUrl(referer)) {
+                            setRequestProperty("Referer", referer)
+                        }
                         if (existingBytes > 0L) {
                             setRequestProperty("Range", "bytes=$existingBytes-")
                         }
@@ -347,6 +351,7 @@ class DownloadWorker(
 
     companion object {
         const val KEY_DOWNLOAD_ID = "download_id"
+        const val KEY_REFERER = "referer"
 
         fun uniqueWorkName(downloadId: Long): String = "cosmo_download_$downloadId"
     }

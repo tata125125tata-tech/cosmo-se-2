@@ -2,108 +2,95 @@
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/videoCard"
+    android:id="@+id/comicCardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="3dp"
+    android:layout_margin="6dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
     app:cardBackgroundColor="@color/cosmo_surface"
-    app:cardCornerRadius="6dp"
-    app:cardElevation="0dp"
-    app:strokeWidth="0dp">
+    app:cardCornerRadius="12dp"
+    app:cardElevation="1dp"
+    app:strokeColor="@color/cosmo_outline"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- Consistent 3:4 Portrait Cover Image Container -->
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@color/cosmo_surface_container">
 
             <ImageView
-                android:id="@+id/videoThumbnailImage"
+                android:id="@+id/comicCoverImage"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
-                android:contentDescription="@string/videos_cd_thumbnail"
+                android:contentDescription="@string/comics_cd_cover"
                 android:scaleType="centerCrop"
-                android:src="@drawable/ic_video_placeholder"
+                android:src="@drawable/ic_comic_placeholder"
                 app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintDimensionRatio="16:9"
+                app:layout_constraintDimensionRatio="3:4"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
             <TextView
-                android:id="@+id/videoAgeVerifyBadge"
+                android:id="@+id/comicChapterBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_margin="4dp"
-                android:background="#D9991B1B"
-                android:paddingHorizontal="5dp"
-                android:paddingVertical="1.5dp"
-                android:text="@string/videos_age_verify_badge"
+                android:layout_margin="8dp"
+                android:background="@drawable/bg_comic_badge"
+                android:paddingStart="7dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp"
                 android:textColor="@color/cosmo_white"
-                android:textSize="9.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold"
-                android:visibility="gone"
-                app:layout_constraintStart_toStartOf="@id/videoThumbnailImage"
-                app:layout_constraintTop_toTopOf="@id/videoThumbnailImage"
-                tools:visibility="visible" />
-
-            <TextView
-                android:id="@+id/videoDurationBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_margin="4dp"
-                android:background="#B3111111"
-                android:paddingHorizontal="5dp"
-                android:paddingVertical="1.5dp"
-                android:textColor="@color/cosmo_white"
-                android:textSize="9.5sp"
-                android:textStyle="bold"
-                android:visibility="gone"
-                app:layout_constraintBottom_toBottomOf="@id/videoThumbnailImage"
-                app:layout_constraintEnd_toEndOf="@id/videoThumbnailImage"
-                tools:text="04:25"
-                tools:visibility="visible" />
+                app:layout_constraintBottom_toBottomOf="@id/comicCoverImage"
+                app:layout_constraintEnd_toEndOf="@id/comicCoverImage"
+                tools:text="12 Ch" />
         </androidx.constraintlayout.widget.ConstraintLayout>
 
+        <!-- Fixed-line text block guarantees equal card heights across 2-column rows -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="6dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="10dp"
+            android:paddingTop="9dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp">
 
             <TextView
-                android:id="@+id/videoTitleText"
+                android:id="@+id/comicTitleText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:lineSpacingMultiplier="1.1"
+                android:lineSpacingExtra="1dp"
                 android:maxLines="2"
                 android:minLines="2"
                 android:textColor="@color/cosmo_text_primary"
-                android:textSize="11.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
-                tools:text="Cosmo Racing Gameplay Trailer &amp; Guide" />
+                tools:text="Sample Comic Title That Spans Up To Two Lines" />
 
             <TextView
-                android:id="@+id/videoMetaText"
+                android:id="@+id/comicTagsText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="4dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textColor="@color/cosmo_text_secondary"
-                android:textSize="10sp"
-                tools:text="1.4K views • Dec 3" />
+                android:minLines="1"
+                android:textColor="@color/cosmo_primary"
+                android:textSize="11sp"
+                tools:text="Action • Fantasy • Drama" />
         </LinearLayout>
     </LinearLayout>
-
 </com.google.android.material.card.MaterialCardView>
